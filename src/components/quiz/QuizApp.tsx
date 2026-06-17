@@ -139,20 +139,19 @@ function HostLobby({
   roomState: RoomState;
   onStart: () => void;
 }) {
-  const [qrSvg, setQrSvg] = useState("");
+  const [qrDataUrl, setQrDataUrl] = useState("");
   const joinUrl =
     typeof window !== "undefined"
       ? `${window.location.origin}/?play=${roomId}`
       : "";
 
   useEffect(() => {
-    QRCode.toString(joinUrl, {
-      type: "svg",
+    QRCode.toDataURL(joinUrl, {
       width: 280,
       margin: 2,
-      color: { dark: "#ffffff", light: "transparent" },
+      color: { dark: "#ffffff", light: "#00000000" },
       errorCorrectionLevel: "M",
-    }).then(setQrSvg);
+    }).then(setQrDataUrl);
   }, [joinUrl]);
 
   return (
@@ -167,10 +166,17 @@ function HostLobby({
           animate={{ scale: 1, opacity: 1 }}
           transition={{ type: "spring", stiffness: 150 }}
         >
-          <div
-            className="w-[280px] h-[280px] mx-auto [&_svg]:w-full [&_svg]:h-full [&_rect]:rounded-md"
-            dangerouslySetInnerHTML={{ __html: qrSvg }}
-          />
+          <div className="w-[280px] h-[280px] mx-auto rounded-xl overflow-hidden">
+            {qrDataUrl && (
+              <img
+                src={qrDataUrl}
+                alt="Scan to join"
+                width={280}
+                height={280}
+                className="w-full h-full"
+              />
+            )}
+          </div>
           <p className="text-center mt-4 text-[#8892b0] text-sm font-mono">
             Room: {roomId}
           </p>
