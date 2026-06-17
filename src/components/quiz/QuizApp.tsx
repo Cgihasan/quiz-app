@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState, useMemo } from "react";
+import { useEffect, useState, useMemo, useCallback, useRef } from "react";
 import QRCode from "qrcode";
 import { motion, AnimatePresence } from "framer-motion";
 import { useQuizSocket, RoomState } from "@/hooks/useQuizSocket";
@@ -8,6 +8,31 @@ import { PLAYER_COLORS } from "@/lib/quiz/types";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
+
+// ── Answer Config ───────────────────────────────────────
+const A_COLORS = ["#e94560", "#00b894", "#f39c12", "#9b59b6"];
+const A_LABELS = ["A", "B", "C", "D"];
+
+// ── Confetti helper ─────────────────────────────────────
+async function fireConfetti() {
+  try {
+    const confetti = (await import("canvas-confetti")).default;
+    // Burst from center
+    confetti({
+      particleCount: 100,
+      spread: 70,
+      origin: { y: 0.6 },
+      colors: ["#e94560", "#00b894", "#f39c12", "#ffd700", "#9b59b6"],
+    });
+    // Side bursts
+    setTimeout(() => {
+      confetti({ particleCount: 50, angle: 60, spread: 55, origin: { x: 0, y: 0.7 } });
+      confetti({ particleCount: 50, angle: 120, spread: 55, origin: { x: 1, y: 0.7 } });
+    }, 250);
+  } catch {
+    // confetti not available
+  }
+}
 
 // ── Sub-components ──────────────────────────────────────
 
@@ -83,7 +108,7 @@ function LandingView({ onCreate }: { onCreate: () => void }) {
           </Button>
         </motion.div>
         <motion.div
-          className="flex gap-6 justify-center text-sm text-[#8892b0]"
+          className="flex gap-6 justify-center text-sm text-[#8892b0] flex-wrap"
           initial={{ opacity: 0 }}
           animate={{ opacity: 1 }}
           transition={{ delay: 0.7 }}
@@ -115,7 +140,10 @@ function HostLobby({
   onStart: () => void;
 }) {
   const [qrSvg, setQrSvg] = useState("");
-  const joinUrl = typeof window !== "undefined" ? `${window.location.origin}/?play=${roomId}` : "";
+  const joinUrl =
+    typeof window !== "undefined"
+      ? `${window.location.origin}/?play=${roomId}`
+      : "";
 
   useEffect(() => {
     QRCode.toString(joinUrl, {
@@ -157,7 +185,8 @@ function HostLobby({
           <div className="flex items-center gap-3">
             <div className="w-3 h-3 rounded-full bg-[#00b894] animate-pulse" />
             <span className="text-[#8892b0] text-lg">
-              {roomState.players.length} player{roomState.players.length !== 1 ? "s" : ""} joined
+              {roomState.players.length} player
+              {roomState.players.length !== 1 ? "s" : ""} joined
             </span>
           </div>
           {roomState.players.length > 0 && (
@@ -224,12 +253,20 @@ function TimerRing({ seconds, total = 30 }: { seconds: number; total?: number })
     <div className={`relative ${isCritical ? "animate-timer-pulse" : ""}`}>
       <svg width="130" height="130" className="timer-ring">
         <circle
-          cx="65" cy="65" r={radius}
-          fill="none" stroke="rgba(255,255,255,0.08)" strokeWidth="8"
+          cx="65"
+          cy="65"
+          r={radius}
+          fill="none"
+          stroke="rgba(255,255,255,0.08)"
+          strokeWidth="8"
         />
         <motion.circle
-          cx="65" cy="65" r={radius}
-          fill="none" stroke={color} strokeWidth="8"
+          cx="65"
+          cy="65"
+          r={radius}
+          fill="none"
+          stroke={color}
+          strokeWidth="8"
           strokeLinecap="round"
           strokeDasharray={circumference}
           strokeDashoffset={offset}
@@ -251,9 +288,25 @@ function TimerRing({ seconds, total = 30 }: { seconds: number; total?: number })
   );
 }
 
-// ── Answer Colors ───────────────────────────────────────
-const A_COLORS = ["#e94560", "#00b894", "#f39c12", "#9b59b6"];
-const A_LABELS = ["A", "B", "C", "D"];
+// ── Streak Indicator ────────────────────────────────────
+
+function StreakBadge({ streak }: { streak: number }) {
+  if (streak < 2) return null;
+  const mult =
+    streak >= 5 ? "x2.0" : streak >= 3 ? "x1.5" : "x1.25";
+  return (
+    <motion.div
+      className="flex items-center gap-1 px-2 py-1 rounded-full text-xs font-bold"
+      style={{ background: "rgba(255,215,0,0.2)", color: "#ffd700" }}
+      initial={{ scale: 0 }}
+      animate={{ scale: 1 }}
+      transition={{ type: "spring", stiffness: 400 }}
+    >
+      <span>🔥 {streak}</span>
+      <span className="opacity-70">{mult}</span>
+    </motion.div>
+  );
+}
 
 // ── Host Question View ──────────────────────────────────
 
@@ -264,12 +317,41 @@ function HostQuestionView({
   roomState: RoomState;
   onNext: () => void;
 }) {
-  const { question, timeRemaining, currentQuestion, totalQuestions, leaderboard, phase, roundStats, correctAnswer } = roomState;
+  const {
+    question,
+    timeRemaining,
+    currentQuestion,
+    totalQuestions,
+    leaderboard,
+    phase,
+    roundStats,
+    correctAnswer,
+    answeredOrder,
+  } = roomState;
 
   const isReveal = phase === "REVEAL";
   const isLeaderboard = phase === "LEADERBOARD";
 
   const top3 = leaderboard.slice(0, 3);
+
+  // Build player name map for answered order
+  const playerMap = useMemo(() => {
+    const m = new Map<string, (typeof leaderboard)[0]>();
+    leaderboard.forEach((p) => m.set(p.id, p));
+    return m;
+  }, [leaderboard]);
+
+  // Fire confetti on reveal
+  const confettiFired = useRef(false);
+  useEffect(() => {
+    if (isReveal && roundStats && roundStats.correctCount > 0 && !confettiFired.current) {
+      confettiFired.current = true;
+      fireConfetti();
+    }
+    if (phase === "QUESTION") {
+      confettiFired.current = false;
+    }
+  }, [isReveal, roundStats, phase]);
 
   return (
     <div className="min-h-screen flex flex-col animate-gradient relative overflow-hidden">
@@ -288,27 +370,34 @@ function HostQuestionView({
           )}
         </div>
 
-        {/* Mini Leaderboard */}
+        {/* Mini Leaderboard - Top 3 */}
         <div className="flex items-center gap-2">
           {top3.map((p, i) => (
             <motion.div
               key={p.id}
               className="glass-light rounded-lg px-3 py-1.5 flex items-center gap-2"
-              initial={{ x: -20, opacity: 0 }}
-              animate={{ x: 0, opacity: 1 }}
-              transition={{ delay: i * 0.1 }}
+              layout
+              transition={{ type: "spring", stiffness: 300, damping: 30 }}
             >
               <span
                 className="text-xs font-bold"
                 style={{
-                  color:
-                    i === 0 ? "#ffd700" : i === 1 ? "#c0c0c0" : "#cd7f32",
+                  color: i === 0 ? "#ffd700" : i === 1 ? "#c0c0c0" : "#cd7f32",
                 }}
               >
                 {i === 0 ? "1st" : i === 1 ? "2nd" : "3rd"}
               </span>
-              <span className="text-white text-sm font-semibold">{p.nickname}</span>
-              <span className="text-[#8892b0] text-xs">{p.score}</span>
+              <div
+                className="w-6 h-6 rounded-full flex items-center justify-center text-white text-xs font-bold"
+                style={{ backgroundColor: p.color }}
+              >
+                {p.nickname[0].toUpperCase()}
+              </div>
+              <span className="text-white text-sm font-semibold max-w-[100px] truncate">
+                {p.nickname}
+              </span>
+              <span className="text-[#8892b0] text-xs font-mono">{p.score}</span>
+              <StreakBadge streak={p.streak} />
             </motion.div>
           ))}
         </div>
@@ -318,6 +407,36 @@ function HostQuestionView({
           <TimerRing seconds={timeRemaining} />
         )}
       </div>
+
+      {/* Answered players ticker during QUESTION */}
+      {phase === "QUESTION" && answeredOrder.length > 0 && (
+        <div className="px-6 pb-2 relative z-10">
+          <div className="flex items-center gap-2 flex-wrap">
+            <span className="text-xs text-[#8892b0]">Answered:</span>
+            {answeredOrder.map((pid, i) => {
+              const p = playerMap.get(pid);
+              if (!p) return null;
+              return (
+                <motion.div
+                  key={pid}
+                  className="flex items-center gap-1 glass-light rounded-full px-2 py-0.5"
+                  initial={{ scale: 0, opacity: 0 }}
+                  animate={{ scale: 1, opacity: 1 }}
+                  transition={{ type: "spring", stiffness: 400, delay: i * 0.05 }}
+                >
+                  <div
+                    className="w-4 h-4 rounded-full flex items-center justify-center text-white text-[8px] font-bold"
+                    style={{ backgroundColor: p.color }}
+                  >
+                    {p.nickname[0].toUpperCase()}
+                  </div>
+                  <span className="text-white/70 text-xs">{p.nickname}</span>
+                </motion.div>
+              );
+            })}
+          </div>
+        </div>
+      )}
 
       {/* Main Content */}
       <div className="flex-1 flex flex-col items-center justify-center px-6 pb-8 relative z-10">
@@ -372,7 +491,8 @@ function HostQuestionView({
                 const pct =
                   roundStats.totalAnswered > 0
                     ? Math.round(
-                        (roundStats.distribution[i] / roundStats.totalAnswered) * 100
+                        (roundStats.distribution[i] / roundStats.totalAnswered) *
+                          100
                       )
                     : 0;
 
@@ -388,7 +508,6 @@ function HostQuestionView({
                     animate={{ scale: 1 }}
                     transition={{ delay: i * 0.1 }}
                   >
-                    {/* Background bar */}
                     <motion.div
                       className="absolute inset-y-0 left-0 rounded-2xl"
                       style={{
@@ -398,12 +517,18 @@ function HostQuestionView({
                       }}
                       initial={{ width: 0 }}
                       animate={{ width: `${pct}%` }}
-                      transition={{ duration: 0.8, delay: 0.3 + i * 0.1, ease: "easeOut" }}
+                      transition={{
+                        duration: 0.8,
+                        delay: 0.3 + i * 0.1,
+                        ease: "easeOut",
+                      }}
                     />
                     <div
                       className="relative w-10 h-10 rounded-xl flex items-center justify-center text-white font-bold shrink-0"
                       style={{
-                        backgroundColor: isCorrect ? "#00b894" : A_COLORS[i] + "60",
+                        backgroundColor: isCorrect
+                          ? "#00b894"
+                          : A_COLORS[i] + "60",
                       }}
                     >
                       {isCorrect ? "✓" : A_LABELS[i]}
@@ -425,14 +550,18 @@ function HostQuestionView({
               transition={{ delay: 0.6 }}
             >
               <p className="text-xl text-[#8892b0]">
-                <span className="text-[#00b894] font-bold">{roundStats.correctCount}</span> /{" "}
-                {roundStats.totalAnswered} answered correctly
+                <span className="text-[#00b894] font-bold">
+                  {roundStats.correctCount}
+                </span>{" "}
+                / {roundStats.totalAnswered} answered correctly
               </p>
             </motion.div>
           </motion.div>
         )}
 
-        {isLeaderboard && <HostLeaderboard leaderboard={leaderboard} />}
+        {isLeaderboard && (
+          <HostLeaderboard leaderboard={leaderboard} currentQuestion={currentQuestion} totalQuestions={totalQuestions} />
+        )}
       </div>
 
       {/* Controls */}
@@ -479,14 +608,27 @@ function HostQuestionView({
 
 // ── Host Leaderboard (mid-game) ─────────────────────────
 
-function HostLeaderboard({ leaderboard }: { leaderboard: RoomState["leaderboard"] }) {
+function HostLeaderboard({
+  leaderboard,
+  currentQuestion,
+  totalQuestions,
+}: {
+  leaderboard: RoomState["leaderboard"];
+  currentQuestion: number;
+  totalQuestions: number;
+}) {
   return (
     <motion.div
       className="w-full max-w-2xl mx-auto space-y-4"
       initial={{ opacity: 0 }}
       animate={{ opacity: 1 }}
     >
-      <h2 className="text-3xl font-bold text-center text-white mb-8">Standings</h2>
+      <div className="text-center mb-8">
+        <h2 className="text-3xl font-bold text-white mb-2">Standings</h2>
+        <p className="text-[#8892b0] text-sm">
+          After Question {currentQuestion + 1} of {totalQuestions}
+        </p>
+      </div>
       {leaderboard.map((p, i) => (
         <motion.div
           key={p.id}
@@ -501,7 +643,13 @@ function HostLeaderboard({ leaderboard }: { leaderboard: RoomState["leaderboard"
             className="text-2xl font-black w-10 text-center"
             style={{
               color:
-                i === 0 ? "#ffd700" : i === 1 ? "#c0c0c0" : i === 2 ? "#cd7f32" : "#8892b0",
+                i === 0
+                  ? "#ffd700"
+                  : i === 1
+                  ? "#c0c0c0"
+                  : i === 2
+                  ? "#cd7f32"
+                  : "#8892b0",
             }}
           >
             #{i + 1}
@@ -512,11 +660,14 @@ function HostLeaderboard({ leaderboard }: { leaderboard: RoomState["leaderboard"
           >
             {p.nickname[0].toUpperCase()}
           </div>
-          <span className="text-white font-semibold text-lg flex-1">{p.nickname}</span>
+          <span className="text-white font-semibold text-lg flex-1">
+            {p.nickname}
+          </span>
+          <StreakBadge streak={p.streak} />
           <span className="text-[#8892b0] text-sm">
             {p.correctCount} correct
           </span>
-          <span className="text-white font-bold text-xl">{p.score}</span>
+          <span className="text-white font-bold text-xl font-mono">{p.score}</span>
         </motion.div>
       ))}
     </motion.div>
@@ -537,6 +688,12 @@ function FinalResults({
   const first = sorted[0];
   const second = sorted[1];
   const third = sorted[2];
+
+  // Fire confetti on results
+  useEffect(() => {
+    const t = setTimeout(() => fireConfetti(), 500);
+    return () => clearTimeout(t);
+  }, []);
 
   return (
     <div className="min-h-screen flex flex-col items-center justify-center animate-gradient relative overflow-hidden">
@@ -559,7 +716,12 @@ function FinalResults({
             className="flex flex-col items-center"
             initial={{ y: 100, opacity: 0 }}
             animate={{ y: 0, opacity: 1 }}
-            transition={{ delay: 0.3, type: "spring", stiffness: 120, damping: 14 }}
+            transition={{
+              delay: 0.3,
+              type: "spring",
+              stiffness: 120,
+              damping: 14,
+            }}
           >
             <div
               className="w-16 h-16 rounded-full flex items-center justify-center text-white text-2xl font-bold mb-3 shadow-lg"
@@ -567,7 +729,9 @@ function FinalResults({
             >
               {second.nickname[0].toUpperCase()}
             </div>
-            <span className="text-white font-bold text-sm mb-2">{second.nickname}</span>
+            <span className="text-white font-bold text-sm mb-2">
+              {second.nickname}
+            </span>
             <div
               className="w-28 rounded-t-xl flex flex-col items-center justify-end pb-4"
               style={{
@@ -576,7 +740,9 @@ function FinalResults({
               }}
             >
               <span className="text-3xl font-black text-white/80">2</span>
-              <span className="text-sm font-bold text-white/70">{second.score}</span>
+              <span className="text-sm font-bold text-white/70">
+                {second.score}
+              </span>
             </div>
           </motion.div>
         )}
@@ -587,7 +753,12 @@ function FinalResults({
             className="flex flex-col items-center"
             initial={{ y: 150, opacity: 0 }}
             animate={{ y: 0, opacity: 1 }}
-            transition={{ delay: 0.1, type: "spring", stiffness: 120, damping: 14 }}
+            transition={{
+              delay: 0.1,
+              type: "spring",
+              stiffness: 120,
+              damping: 14,
+            }}
           >
             <span className="text-4xl mb-2 animate-crown">👑</span>
             <div
@@ -596,7 +767,9 @@ function FinalResults({
             >
               {first.nickname[0].toUpperCase()}
             </div>
-            <span className="text-white font-bold text-lg mb-2">{first.nickname}</span>
+            <span className="text-white font-bold text-lg mb-2">
+              {first.nickname}
+            </span>
             <div
               className="w-32 rounded-t-xl flex flex-col items-center justify-end pb-4"
               style={{
@@ -605,7 +778,9 @@ function FinalResults({
               }}
             >
               <span className="text-4xl font-black text-white/90">1</span>
-              <span className="text-lg font-bold text-white/80">{first.score}</span>
+              <span className="text-lg font-bold text-white/80">
+                {first.score}
+              </span>
             </div>
           </motion.div>
         )}
@@ -616,7 +791,12 @@ function FinalResults({
             className="flex flex-col items-center"
             initial={{ y: 100, opacity: 0 }}
             animate={{ y: 0, opacity: 1 }}
-            transition={{ delay: 0.5, type: "spring", stiffness: 120, damping: 14 }}
+            transition={{
+              delay: 0.5,
+              type: "spring",
+              stiffness: 120,
+              damping: 14,
+            }}
           >
             <div
               className="w-16 h-16 rounded-full flex items-center justify-center text-white text-2xl font-bold mb-3 shadow-lg"
@@ -624,7 +804,9 @@ function FinalResults({
             >
               {third.nickname[0].toUpperCase()}
             </div>
-            <span className="text-white font-bold text-sm mb-2">{third.nickname}</span>
+            <span className="text-white font-bold text-sm mb-2">
+              {third.nickname}
+            </span>
             <div
               className="w-28 rounded-t-xl flex flex-col items-center justify-end pb-4"
               style={{
@@ -633,7 +815,9 @@ function FinalResults({
               }}
             >
               <span className="text-3xl font-black text-white/80">3</span>
-              <span className="text-sm font-bold text-white/70">{third.score}</span>
+              <span className="text-sm font-bold text-white/70">
+                {third.score}
+              </span>
             </div>
           </motion.div>
         )}
@@ -685,9 +869,11 @@ function FinalResults({
 function PlayerJoinView({
   roomId,
   onJoin,
+  error,
 }: {
   roomId: string;
   onJoin: (nickname: string, color: string) => void;
+  error: string | null;
 }) {
   const [nickname, setNickname] = useState("");
   const [selectedColor, setSelectedColor] = useState(PLAYER_COLORS[0]);
@@ -712,12 +898,26 @@ function PlayerJoinView({
           <h1 className="text-3xl font-black bg-gradient-to-r from-[#e94560] to-[#f39c12] bg-clip-text text-transparent">
             Join Quiz
           </h1>
-          <p className="text-[#8892b0]">Room: <span className="font-mono text-white">{roomId}</span></p>
+          <p className="text-[#8892b0]">
+            Room: <span className="font-mono text-white">{roomId}</span>
+          </p>
         </div>
+
+        {error && (
+          <motion.div
+            className="bg-[#ff4757]/10 border border-[#ff4757]/30 rounded-xl px-4 py-3 text-center text-[#ff4757] text-sm"
+            initial={{ opacity: 0, y: -10 }}
+            animate={{ opacity: 1, y: 0 }}
+          >
+            {error}
+          </motion.div>
+        )}
 
         <form onSubmit={handleSubmit} className="space-y-6">
           <div className="space-y-2">
-            <label className="text-sm text-[#8892b0] font-medium">Your Name</label>
+            <label className="text-sm text-[#8892b0] font-medium">
+              Your Name
+            </label>
             <Input
               value={nickname}
               onChange={(e) => setNickname(e.target.value)}
@@ -729,7 +929,9 @@ function PlayerJoinView({
           </div>
 
           <div className="space-y-2">
-            <label className="text-sm text-[#8892b0] font-medium">Pick a Color</label>
+            <label className="text-sm text-[#8892b0] font-medium">
+              Pick a Color
+            </label>
             <div className="flex flex-wrap gap-3">
               {PLAYER_COLORS.slice(0, 8).map((c) => (
                 <button
@@ -778,7 +980,8 @@ function PlayerWaitingRoom({ roomState }: { roomState: RoomState }) {
         />
         <h2 className="text-2xl font-bold text-white">Get Ready!</h2>
         <p className="text-[#8892b0]">
-          {roomState.players.length} player{roomState.players.length !== 1 ? "s" : ""} waiting...
+          {roomState.players.length} player
+          {roomState.players.length !== 1 ? "s" : ""} waiting...
         </p>
       </motion.div>
     </div>
@@ -789,10 +992,12 @@ function PlayerWaitingRoom({ roomState }: { roomState: RoomState }) {
 
 function PlayerQuestionView({
   roomState,
+  playerId,
   answerFeedback,
   onAnswer,
 }: {
   roomState: RoomState;
+  playerId: string;
   answerFeedback: {
     correct: boolean;
     points: number;
@@ -801,29 +1006,39 @@ function PlayerQuestionView({
   } | null;
   onAnswer: (answerIndex: number) => void;
 }) {
-  const { question, timeRemaining, phase, currentQuestion } = roomState;
+  const { question, timeRemaining, phase, currentQuestion, leaderboard } =
+    roomState;
   const [prevQuestion, setPrevQuestion] = useState(currentQuestion);
   const [selectedAnswer, setSelectedAnswer] = useState<number | null>(null);
   const hasAnswered = selectedAnswer !== null;
 
-  // Reset on new question (not via effect — use derived pattern)
+  // Reset on new question
   if (currentQuestion !== prevQuestion) {
     setPrevQuestion(currentQuestion);
     setSelectedAnswer(null);
   }
 
-  const handleAnswer = (idx: number) => {
-    if (hasAnswered || phase !== "QUESTION") return;
-    setSelectedAnswer(idx);
-    onAnswer(idx);
-  };
+  const handleAnswer = useCallback(
+    (idx: number) => {
+      if (hasAnswered || phase !== "QUESTION") return;
+      setSelectedAnswer(idx);
+      onAnswer(idx);
+    },
+    [hasAnswered, phase, onAnswer]
+  );
 
   const isReveal = phase === "REVEAL";
   const isLeaderboard = phase === "LEADERBOARD";
   const isResults = phase === "RESULTS";
 
-  // Feedback screen
-  if (answerFeedback && hasAnswered && !isReveal) {
+  // Find my rank in the full leaderboard
+  const myRank = playerId
+    ? leaderboard.findIndex((p) => p.id === playerId)
+    : -1;
+  const myEntry = myRank >= 0 ? leaderboard[myRank] : null;
+
+  // Feedback screen (shown immediately after answering, before reveal)
+  if (answerFeedback && hasAnswered && !isReveal && !isLeaderboard && !isResults) {
     return (
       <div className="min-h-screen flex flex-col items-center justify-center animate-gradient relative overflow-hidden px-4">
         <FloatingParticles />
@@ -852,7 +1067,9 @@ function PlayerQuestionView({
           </motion.div>
           <h2
             className="text-3xl font-bold"
-            style={{ color: answerFeedback.correct ? "#00b894" : "#ff4757" }}
+            style={{
+              color: answerFeedback.correct ? "#00b894" : "#ff4757",
+            }}
           >
             {answerFeedback.correct ? "Correct!" : "Wrong!"}
           </h2>
@@ -866,99 +1083,168 @@ function PlayerQuestionView({
           )}
           {!answerFeedback.correct && question && (
             <p className="text-[#8892b0]">
-              Correct: <span className="text-white font-semibold">{question.options[answerFeedback.correctAnswer]}</span>
+              Correct:{" "}
+              <span className="text-white font-semibold">
+                {question.options[answerFeedback.correctAnswer]}
+              </span>
             </p>
           )}
           <p className="text-[#8892b0] text-lg">
-            Your rank: <span className="text-white font-bold">#{answerFeedback.rank}</span>
+            Your rank:{" "}
+            <span className="text-white font-bold">
+              #{answerFeedback.rank}
+            </span>
           </p>
         </motion.div>
       </div>
     );
   }
 
-  // Reveal waiting
-  if (isReveal || isLeaderboard) {
-    const myRank = roomState.leaderboard.find(
-      (p) => roomState.players.find((rp) => rp.id === p.id)
-    );
+  // Reveal waiting screen
+  if (isReveal) {
     return (
       <div className="min-h-screen flex flex-col items-center justify-center animate-gradient relative overflow-hidden px-4">
         <FloatingParticles />
         <motion.div
-          className="text-center space-y-4 relative z-10"
+          className="text-center space-y-6 relative z-10"
           initial={{ opacity: 0 }}
           animate={{ opacity: 1 }}
         >
-          {isReveal ? (
-            <>
-              <h2 className="text-2xl font-bold text-white">Answer Revealed!</h2>
-              {question && (
-                <div
-                  className="glass rounded-xl px-6 py-4 inline-block"
-                  style={{
-                    borderColor: "#00b894",
-                    borderWidth: 2,
-                  }}
-                >
-                  <span className="text-[#00b894] font-bold text-lg">
-                    {question.options[question.correctIndex]}
-                  </span>
-                </div>
-              )}
-            </>
-          ) : (
-            <>
-              <h2 className="text-2xl font-bold text-white">Standings</h2>
-              <div className="glass rounded-2xl p-6 max-w-sm mx-auto space-y-3">
-                {roomState.leaderboard.slice(0, 5).map((p, i) => (
-                  <div key={p.id} className="flex items-center gap-3">
-                    <span
-                      className="font-bold w-6"
-                      style={{
-                        color:
-                          i === 0
-                            ? "#ffd700"
-                            : i === 1
-                            ? "#c0c0c0"
-                            : i === 2
-                            ? "#cd7f32"
-                            : "#8892b0",
-                      }}
-                    >
-                      #{i + 1}
-                    </span>
-                    <div
-                      className="w-8 h-8 rounded-full flex items-center justify-center text-white text-sm font-bold"
-                      style={{ backgroundColor: p.color }}
-                    >
-                      {p.nickname[0].toUpperCase()}
-                    </div>
-                    <span className="text-white font-medium flex-1 text-left">
-                      {p.nickname}
-                    </span>
-                    <span className="text-[#8892b0]">{p.score}</span>
-                  </div>
-                ))}
+          <h2 className="text-2xl font-bold text-white">Answer Revealed!</h2>
+          {roundStats && question && (
+            <div className="space-y-4">
+              <div
+                className="glass rounded-xl px-6 py-4 inline-block"
+                style={{
+                  borderColor: "#00b894",
+                  borderWidth: 2,
+                }}
+              >
+                <span className="text-[#00b894] font-bold text-lg">
+                  {question.options[roomState.correctAnswer ?? 0]}
+                </span>
               </div>
-            </>
+              <div className="space-y-2">
+                {question.options.map((opt, i) => {
+                  const isCorrect = i === roomState.correctAnswer;
+                  const count = roomState.roundStats?.distribution[i] ?? 0;
+                  const pct =
+                    (roomState.roundStats?.totalAnswered ?? 0) > 0
+                      ? Math.round(
+                          (count / roomState.roundStats!.totalAnswered) * 100
+                        )
+                      : 0;
+                  return (
+                    <div
+                      key={i}
+                      className={`flex items-center gap-3 px-4 py-2 rounded-lg ${
+                        isCorrect ? "bg-[#00b894]/10" : "bg-white/5"
+                      }`}
+                    >
+                      <span
+                        className="w-6 h-6 rounded flex items-center justify-center text-xs font-bold text-white"
+                        style={{
+                          backgroundColor: isCorrect
+                            ? "#00b894"
+                            : A_COLORS[i] + "80",
+                        }}
+                      >
+                        {A_LABELS[i]}
+                      </span>
+                      <span className="text-white/80 text-sm flex-1">
+                        {opt}
+                      </span>
+                      <span className="text-[#8892b0] text-sm">{pct}%</span>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+          {!hasAnswered && (
+            <p className="text-[#ff4757] text-sm">You didn&apos;t answer this round</p>
           )}
         </motion.div>
       </div>
     );
   }
 
-  // Results
-  if (isResults) {
-    const myEntry = roomState.leaderboard[0]; // Leaderboard is sorted
-    const rank = roomState.leaderboard.findIndex(
-      (p) => roomState.players.some((rp) => rp.id === p.id)
-    );
+  // Leaderboard view for player
+  if (isLeaderboard) {
     return (
       <div className="min-h-screen flex flex-col items-center justify-center animate-gradient relative overflow-hidden px-4">
         <FloatingParticles />
         <motion.div
-          className="text-center space-y-6 relative z-10"
+          className="text-center space-y-6 relative z-10 w-full max-w-sm"
+          initial={{ opacity: 0 }}
+          animate={{ opacity: 1 }}
+        >
+          <h2 className="text-2xl font-bold text-white">Standings</h2>
+          <div className="glass rounded-2xl p-6 space-y-3">
+            {leaderboard.slice(0, 10).map((p, i) => {
+              const isMe = p.id === playerId;
+              return (
+                <div
+                  key={p.id}
+                  className={`flex items-center gap-3 px-2 py-1.5 rounded-lg ${
+                    isMe ? "bg-white/10" : ""
+                  }`}
+                >
+                  <span
+                    className="font-bold w-6"
+                    style={{
+                      color:
+                        i === 0
+                          ? "#ffd700"
+                          : i === 1
+                          ? "#c0c0c0"
+                          : i === 2
+                          ? "#cd7f32"
+                          : "#8892b0",
+                    }}
+                  >
+                    #{i + 1}
+                  </span>
+                  <div
+                    className="w-8 h-8 rounded-full flex items-center justify-center text-white text-sm font-bold"
+                    style={{ backgroundColor: p.color }}
+                  >
+                    {p.nickname[0].toUpperCase()}
+                  </div>
+                  <span className="text-white font-medium flex-1 text-left">
+                    {p.nickname}
+                    {isMe && (
+                      <span className="text-[#e94560] text-xs ml-1">(you)</span>
+                    )}
+                  </span>
+                  <span className="text-[#8892b0] text-sm font-mono">
+                    {p.score}
+                  </span>
+                </div>
+              );
+            })}
+          </div>
+        </motion.div>
+      </div>
+    );
+  }
+
+  // Results view for player
+  if (isResults) {
+    const rankText =
+      myRank === 0
+        ? "You won!"
+        : myRank < 3
+        ? "Great job!"
+        : myRank >= 0
+        ? "Nice try!"
+        : "";
+
+    return (
+      <div className="min-h-screen flex flex-col items-center justify-center animate-gradient relative overflow-hidden px-4">
+        <FloatingParticles />
+        <motion.div
+          className="text-center space-y-6 relative z-10 w-full max-w-sm"
           initial={{ scale: 0.5, opacity: 0 }}
           animate={{ scale: 1, opacity: 1 }}
           transition={{ type: "spring", stiffness: 150 }}
@@ -966,48 +1252,76 @@ function PlayerQuestionView({
           <h1 className="text-4xl font-black bg-gradient-to-r from-[#ffd700] to-[#e94560] bg-clip-text text-transparent">
             Quiz Complete!
           </h1>
-          <div className="glass rounded-2xl p-8 space-y-4">
-            <p className="text-6xl font-black text-white">#{rank + 1}</p>
-            <p className="text-xl text-[#8892b0]">
-              {rank === 0 ? "You won!" : rank < 3 ? "Great job!" : "Nice try!"}
+          <div className="glass rounded-2xl p-8 space-y-2">
+            <p className="text-6xl font-black text-white">
+              #{myRank >= 0 ? myRank + 1 : "?"}
             </p>
+            <p className="text-xl text-[#8892b0]">{rankText}</p>
+            {myEntry && (
+              <p className="text-[#8892b0] text-sm">
+                {myEntry.score} pts &middot; {myEntry.correctCount} correct
+              </p>
+            )}
           </div>
-          <div className="glass rounded-2xl p-6 max-w-sm mx-auto space-y-3">
-            {roomState.leaderboard.slice(0, 5).map((p, i) => (
-              <div key={p.id} className="flex items-center gap-3">
-                <span
-                  className="font-bold w-6"
-                  style={{
-                    color:
-                      i === 0 ? "#ffd700" : i === 1 ? "#c0c0c0" : i === 2 ? "#cd7f32" : "#8892b0",
-                  }}
-                >
-                  #{i + 1}
-                </span>
+          <div className="glass rounded-2xl p-6 space-y-3">
+            {leaderboard.slice(0, 10).map((p, i) => {
+              const isMe = p.id === playerId;
+              return (
                 <div
-                  className="w-8 h-8 rounded-full flex items-center justify-center text-white text-sm font-bold"
-                  style={{ backgroundColor: p.color }}
+                  key={p.id}
+                  className={`flex items-center gap-3 px-2 py-1.5 rounded-lg ${
+                    isMe ? "bg-white/10" : ""
+                  }`}
                 >
-                  {p.nickname[0].toUpperCase()}
+                  <span
+                    className="font-bold w-6"
+                    style={{
+                      color:
+                        i === 0
+                          ? "#ffd700"
+                          : i === 1
+                          ? "#c0c0c0"
+                          : i === 2
+                          ? "#cd7f32"
+                          : "#8892b0",
+                    }}
+                  >
+                    #{i + 1}
+                  </span>
+                  <div
+                    className="w-8 h-8 rounded-full flex items-center justify-center text-white text-sm font-bold"
+                    style={{ backgroundColor: p.color }}
+                  >
+                    {p.nickname[0].toUpperCase()}
+                  </div>
+                  <span className="text-white font-medium flex-1 text-left">
+                    {p.nickname}
+                    {isMe && (
+                      <span className="text-[#e94560] text-xs ml-1">(you)</span>
+                    )}
+                  </span>
+                  <span className="text-[#8892b0] text-sm font-mono">
+                    {p.score}
+                  </span>
                 </div>
-                <span className="text-white font-medium flex-1 text-left">
-                  {p.nickname}
-                </span>
-                <span className="text-[#8892b0]">{p.score}</span>
-              </div>
-            ))}
+              );
+            })}
           </div>
         </motion.div>
       </div>
     );
   }
 
-  // Question
-  if (!question) return null;
+  // Question phase
+  if (!question || phase !== "QUESTION") return null;
 
   const timerPct = (timeRemaining / 30) * 100;
   const timerColor =
-    timeRemaining <= 5 ? "#ff4757" : timeRemaining <= 10 ? "#f39c12" : "#00b894";
+    timeRemaining <= 5
+      ? "#ff4757"
+      : timeRemaining <= 10
+      ? "#f39c12"
+      : "#00b894";
 
   return (
     <div className="min-h-screen flex flex-col animate-gradient relative overflow-hidden">
@@ -1072,17 +1386,21 @@ function PlayerQuestionView({
                       ? A_COLORS[i]
                       : "rgba(255,255,255,0.05)",
                     color: "white",
-                    border: `1px solid ${isSelected ? A_COLORS[i] : "rgba(255,255,255,0.1)"}`,
+                    border: `1px solid ${
+                      isSelected ? A_COLORS[i] : "rgba(255,255,255,0.1)"
+                    }`,
                   }}
                   initial={{ y: 30, opacity: 0 }}
-                  animate={{ y: 0, opacity: 1 }}
+                  animate={{ y: 0, opacity: disabled && !isSelected ? 0.4 : 1 }}
                   transition={{ delay: i * 0.08 }}
                   whileTap={!disabled ? { scale: 0.97 } : {}}
                 >
                   <div
                     className="w-9 h-9 rounded-lg flex items-center justify-center text-white font-bold text-sm shrink-0"
                     style={{
-                      backgroundColor: isSelected ? "rgba(255,255,255,0.25)" : A_COLORS[i],
+                      backgroundColor: isSelected
+                        ? "rgba(255,255,255,0.25)"
+                        : A_COLORS[i],
                     }}
                   >
                     {A_LABELS[i]}
@@ -1102,10 +1420,10 @@ function PlayerQuestionView({
 
 export default function QuizApp() {
   const {
-    connected,
     roomState,
     answerFeedback,
     setAnswerFeedback,
+    playerId,
     createRoom,
     startQuiz,
     nextPhase,
@@ -1114,36 +1432,48 @@ export default function QuizApp() {
     submitAnswer,
   } = useQuizSocket();
 
-  const [view, setView] = useState<"landing" | "host" | "player-join" | "player-game">("landing");
-  const [roomId, setRoomId] = useState("");
+  const [initialPlayId] = useState(() => {
+    if (typeof window === "undefined") return null;
+    return new URLSearchParams(window.location.search).get("play");
+  });
 
-  // Parse URL params (derived, no effect needed)
-  if (typeof window !== "undefined" && !roomId) {
-    const params = new URLSearchParams(window.location.search);
-    const playId = params.get("play");
-    if (playId) {
-      setRoomId(playId);
-      setView("player-join");
-    }
-  }
+  const [view, setView] = useState<
+    "landing" | "host" | "player-join" | "player-game"
+  >(initialPlayId ? "player-join" : "landing");
+  const [roomId, setRoomId] = useState(initialPlayId || "");
+  const [joinError, setJoinError] = useState<string | null>(null);
 
-  const handleCreate = async () => {
+  const handleCreate = useCallback(async () => {
     const id = await createRoom();
     setRoomId(id);
     setView("host");
-  };
+    window.history.pushState({}, "", "/");
+  }, [createRoom]);
 
-  const handleJoin = (nickname: string, color: string) => {
-    joinRoom(roomId, nickname, color);
-    setView("player-game");
-  };
+  const handleJoin = useCallback(
+    async (nickname: string, color: string) => {
+      const result = await joinRoom(roomId, nickname, color);
+      if (result.error) {
+        setJoinError(result.error);
+        return;
+      }
+      setJoinError(null);
+      setView("player-game");
+    },
+    [roomId, joinRoom]
+  );
 
-  const handlePlayAgain = () => {
+  const handlePlayAgain = useCallback(() => {
+    // Cleanup localStorage for this room
+    if (typeof window !== "undefined") {
+      localStorage.removeItem(`quiz_player_${roomId}`);
+    }
     endQuiz();
     setView("landing");
     setRoomId("");
+    setJoinError(null);
     window.history.pushState({}, "", "/");
-  };
+  }, [endQuiz, roomId]);
 
   // ── Render ────────────────────────────────────────────
   if (view === "landing") {
@@ -1179,13 +1509,17 @@ export default function QuizApp() {
       );
     }
 
-    return (
-      <HostQuestionView roomState={roomState} onNext={nextPhase} />
-    );
+    return <HostQuestionView roomState={roomState} onNext={nextPhase} />;
   }
 
   if (view === "player-join") {
-    return <PlayerJoinView roomId={roomId} onJoin={handleJoin} />;
+    return (
+      <PlayerJoinView
+        roomId={roomId}
+        onJoin={handleJoin}
+        error={joinError}
+      />
+    );
   }
 
   // player-game
@@ -1208,12 +1542,10 @@ export default function QuizApp() {
   return (
     <PlayerQuestionView
       roomState={roomState}
+      playerId={playerId}
       answerFeedback={answerFeedback}
       onAnswer={(answerIndex) => {
         submitAnswer(roomState.currentQuestion, answerIndex);
-        // Clear feedback on new question
-        const handler = () => setAnswerFeedback(null);
-        // Will be cleared by state update
       }}
     />
   );

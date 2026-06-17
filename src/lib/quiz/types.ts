@@ -37,6 +37,7 @@ export interface RoomState {
   leaderboard: PlayerSummary[];
   roundStats: RoundStats | null;
   correctAnswer: number | null;
+  answeredOrder: string[];
 }
 
 export interface PlayerSummary {

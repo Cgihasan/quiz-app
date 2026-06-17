@@ -4,6 +4,7 @@ import { NextRequest, NextResponse } from "next/server";
 // ── Types ──────────────────────────────────────────────
 interface Player {
   id: string;
+  socketId: string;
   nickname: string;
   color: string;
   score: number;
@@ -39,6 +40,7 @@ interface QuizSession {
   timerInterval: ReturnType<typeof setInterval> | null;
   hostId: string;
   questionStartTime: number;
+  answeredOrder: string[]; // player IDs in order of answering
 }
 
 interface Question {
@@ -86,12 +88,18 @@ function getLeaderboard(session: QuizSession) {
   const players = Array.from(session.players.values());
   players.sort((a, b) => b.score - a.score || b.correctCount - a.correctCount);
   return players.map((p, i) => ({
-    id: p.id, nickname: p.nickname, color: p.color,
-    score: p.score, streak: p.streak, correctCount: p.correctCount, rank: i + 1,
+    id: p.id,
+    nickname: p.nickname,
+    color: p.color,
+    score: p.score,
+    streak: p.streak,
+    correctCount: p.correctCount,
+    rank: i + 1,
   }));
 }
 
-function buildState(session: QuizSession) {
+// Build state for HOST view (includes everything)
+function buildHostState(session: QuizSession) {
   const leaderboard = getLeaderboard(session);
   const q = (session.phase === "QUESTION" || session.phase === "REVEAL")
     ? session.questions[session.currentQuestion] : null;
@@ -106,11 +114,51 @@ function buildState(session: QuizSession) {
     roundStats = { distribution: dist, correctCount: cc, totalAnswered: session.roundAnswers.size, correctAnswer: q.correctIndex };
   }
   return {
-    roomId: session.id, phase: session.phase,
-    currentQuestion: session.currentQuestion, totalQuestions: session.questions.length,
-    timeRemaining: session.timeRemaining, question: q,
-    players: leaderboard, leaderboard, roundStats,
+    roomId: session.id,
+    phase: session.phase,
+    currentQuestion: session.currentQuestion,
+    totalQuestions: session.questions.length,
+    timeRemaining: session.timeRemaining,
+    question: q, // full question with correctIndex for host
+    players: leaderboard,
+    leaderboard,
+    roundStats,
     correctAnswer: session.phase === "REVEAL" && q ? q.correctIndex : null,
+    answeredOrder: session.answeredOrder,
+  };
+}
+
+// Build state for PLAYER view (strips correctIndex during QUESTION phase)
+function buildPlayerState(session: QuizSession) {
+  const leaderboard = getLeaderboard(session);
+  const rawQ = (session.phase === "QUESTION" || session.phase === "REVEAL")
+    ? session.questions[session.currentQuestion] : null;
+  // During QUESTION phase, hide correctIndex from players
+  const q = rawQ && session.phase === "QUESTION"
+    ? { text: rawQ.text, options: rawQ.options, category: rawQ.category, correctIndex: -1 }
+    : rawQ;
+  let roundStats: { distribution: number[]; correctCount: number; totalAnswered: number; correctAnswer: number } | null = null;
+  if (session.phase === "REVEAL" && rawQ) {
+    const dist = [0, 0, 0, 0];
+    let cc = 0;
+    session.roundAnswers.forEach((a) => {
+      dist[a.answerIndex]++;
+      if (a.answerIndex === rawQ.correctIndex) cc++;
+    });
+    roundStats = { distribution: dist, correctCount: cc, totalAnswered: session.roundAnswers.size, correctAnswer: rawQ.correctIndex };
+  }
+  return {
+    roomId: session.id,
+    phase: session.phase,
+    currentQuestion: session.currentQuestion,
+    totalQuestions: session.questions.length,
+    timeRemaining: session.timeRemaining,
+    question: q,
+    players: leaderboard,
+    leaderboard,
+    roundStats,
+    correctAnswer: session.phase === "REVEAL" && rawQ ? rawQ.correctIndex : null,
+    answeredOrder: session.answeredOrder,
   };
 }
 
@@ -131,6 +179,7 @@ function startQuestion(session: QuizSession) {
   session.phase = "QUESTION";
   session.timeRemaining = 30;
   session.roundAnswers = new Map();
+  session.answeredOrder = [];
   session.questionStartTime = Date.now();
   if (session.timerInterval) clearInterval(session.timerInterval);
   session.timerInterval = setInterval(() => {
@@ -152,14 +201,20 @@ export async function POST(request: NextRequest) {
     if (action === "create") {
       const roomId = nanoid(8);
       const session: QuizSession = {
-        id: roomId, phase: "LOBBY",
+        id: roomId,
+        phase: "LOBBY",
         questions: shuffle(QUESTIONS).slice(0, 10),
-        currentQuestion: -1, players: new Map(), roundAnswers: new Map(),
-        timeRemaining: 30, timerInterval: null, hostId: body.hostId || nanoid(8),
+        currentQuestion: -1,
+        players: new Map(),
+        roundAnswers: new Map(),
+        timeRemaining: 30,
+        timerInterval: null,
+        hostId: body.hostId || nanoid(8),
         questionStartTime: 0,
+        answeredOrder: [],
       };
       sessions.set(roomId, session);
-      return NextResponse.json({ roomId, state: buildState(session) });
+      return NextResponse.json({ roomId, state: buildHostState(session) });
     }
 
     if (action === "join") {
@@ -168,8 +223,17 @@ export async function POST(request: NextRequest) {
       if (!session) return NextResponse.json({ error: "Room not found" }, { status: 404 });
       if (session.phase !== "LOBBY") return NextResponse.json({ error: "Quiz in progress" }, { status: 403 });
       const pid = playerId || nanoid(8);
-      session.players.set(pid, { id: pid, nickname: nickname.slice(0, 20), color, score: 0, streak: 0, correctCount: 0, answers: [] });
-      return NextResponse.json({ playerId: pid, state: buildState(session) });
+      session.players.set(pid, {
+        id: pid,
+        socketId: pid,
+        nickname: nickname.slice(0, 20),
+        color,
+        score: 0,
+        streak: 0,
+        correctCount: 0,
+        answers: [],
+      });
+      return NextResponse.json({ playerId: pid, state: buildPlayerState(session) });
     }
 
     if (action === "start") {
@@ -177,7 +241,7 @@ export async function POST(request: NextRequest) {
       const session = sessions.get(roomId);
       if (!session) return NextResponse.json({ error: "Room not found" }, { status: 404 });
       startQuestion(session);
-      return NextResponse.json({ state: buildState(session) });
+      return NextResponse.json({ state: buildHostState(session) });
     }
 
     if (action === "next") {
@@ -186,15 +250,15 @@ export async function POST(request: NextRequest) {
       if (!session) return NextResponse.json({ error: "Room not found" }, { status: 404 });
       if (session.phase === "REVEAL") {
         session.phase = "LEADERBOARD";
-        return NextResponse.json({ state: buildState(session) });
+        return NextResponse.json({ state: buildHostState(session) });
       } else if (session.phase === "LEADERBOARD") {
         if (session.currentQuestion + 1 >= session.questions.length) {
           if (session.timerInterval) { clearInterval(session.timerInterval); session.timerInterval = null; }
           session.phase = "RESULTS";
-          return NextResponse.json({ state: buildState(session) });
+          return NextResponse.json({ state: buildHostState(session) });
         }
         startQuestion(session);
-        return NextResponse.json({ state: buildState(session) });
+        return NextResponse.json({ state: buildHostState(session) });
       }
       return NextResponse.json({ error: "Invalid phase" }, { status: 400 });
     }
@@ -205,11 +269,11 @@ export async function POST(request: NextRequest) {
       if (!session) return NextResponse.json({ error: "Room not found" }, { status: 404 });
       if (session.timerInterval) { clearInterval(session.timerInterval); session.timerInterval = null; }
       session.phase = "RESULTS";
-      return NextResponse.json({ state: buildState(session) });
+      return NextResponse.json({ state: buildHostState(session) });
     }
 
     if (action === "answer") {
-      const { roomId, playerId, answerIndex } = body;
+      const { roomId, playerId, questionIndex, answerIndex, timestamp } = body;
       const session = sessions.get(roomId);
       if (!session) return NextResponse.json({ error: "Room not found" }, { status: 404 });
       if (session.phase !== "QUESTION") return NextResponse.json({ error: "Not in question phase" }, { status: 400 });
@@ -221,9 +285,17 @@ export async function POST(request: NextRequest) {
       const q = session.questions[session.currentQuestion];
       const correct = answerIndex === q.correctIndex;
       session.roundAnswers.set(playerId, { answerIndex, timestamp: answeredAt, answeredAt });
+      // Track answer order
+      session.answeredOrder.push(playerId);
       let points = 0;
-      if (correct) { player.streak++; points = calcPoints(timeTaken, player.streak); player.score += points; player.correctCount++; }
-      else player.streak = 0;
+      if (correct) {
+        player.streak++;
+        points = calcPoints(timeTaken, player.streak);
+        player.score += points;
+        player.correctCount++;
+      } else {
+        player.streak = 0;
+      }
       player.answers.push({ questionIndex: session.currentQuestion, answerIndex, correct, timeTaken, points });
       const lb = getLeaderboard(session);
       const rank = lb.find((p) => p.id === playerId)?.rank ?? lb.length;
@@ -236,15 +308,18 @@ export async function POST(request: NextRequest) {
   }
 }
 
-// ── GET /api/quiz?action=state&roomId=xxx ──────────────
+// ── GET /api/quiz?action=state&roomId=xxx&view=host|player ──────────────
 export async function GET(request: NextRequest) {
   const { searchParams } = new URL(request.url);
   const action = searchParams.get("action");
   const roomId = searchParams.get("roomId");
+  const view = searchParams.get("view") || "host";
+
   if (action === "state" && roomId) {
     const session = sessions.get(roomId);
     if (!session) return NextResponse.json({ error: "Room not found" }, { status: 404 });
-    return NextResponse.json({ state: buildState(session) });
+    const state = view === "player" ? buildPlayerState(session) : buildHostState(session);
+    return NextResponse.json({ state });
   }
   return NextResponse.json({ error: "Unknown action" }, { status: 400 });
 }

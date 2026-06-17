@@ -1,0 +1,1220 @@
+     1→"use client";
+     2→
+     3→import { useEffect, useState, useMemo } from "react";
+     4→import QRCode from "qrcode";
+     5→import { motion, AnimatePresence } from "framer-motion";
+     6→import { useQuizSocket, RoomState } from "@/hooks/useQuizSocket";
+     7→import { PLAYER_COLORS } from "@/lib/quiz/types";
+     8→import { Button } from "@/components/ui/button";
+     9→import { Input } from "@/components/ui/input";
+    10→import { Badge } from "@/components/ui/badge";
+    11→
+    12→// ── Sub-components ──────────────────────────────────────
+    13→
+    14→function FloatingParticles() {
+    15→  const particles = useMemo(
+    16→    () =>
+    17→      Array.from({ length: 20 }, (_, i) => ({
+    18→        id: i,
+    19→        left: Math.random() * 100,
+    20→        size: Math.random() * 6 + 2,
+    21→        duration: Math.random() * 15 + 10,
+    22→        delay: Math.random() * 10,
+    23→        color: PLAYER_COLORS[i % PLAYER_COLORS.length],
+    24→      })),
+    25→    []
+    26→  );
+    27→  return (
+    28→    <div className="fixed inset-0 overflow-hidden pointer-events-none z-0">
+    29→      {particles.map((p) => (
+    30→        <div
+    31→          key={p.id}
+    32→          className="particle"
+    33→          style={{
+    34→            left: `${p.left}%`,
+    35→            width: p.size,
+    36→            height: p.size,
+    37→            backgroundColor: p.color,
+    38→            opacity: 0.3,
+    39→            animationDuration: `${p.duration}s`,
+    40→            animationDelay: `${p.delay}s`,
+    41→          }}
+    42→        />
+    43→      ))}
+    44→    </div>
+    45→  );
+    46→}
+    47→
+    48→// ── Landing Page ────────────────────────────────────────
+    49→
+    50→function LandingView({ onCreate }: { onCreate: () => void }) {
+    51→  return (
+    52→    <div className="min-h-screen flex flex-col items-center justify-center animate-gradient relative overflow-hidden">
+    53→      <FloatingParticles />
+    54→      <div className="relative z-10 text-center space-y-8 px-4">
+    55→        <motion.div
+    56→          initial={{ scale: 0.5, opacity: 0 }}
+    57→          animate={{ scale: 1, opacity: 1 }}
+    58→          transition={{ type: "spring", stiffness: 200, damping: 15 }}
+    59→        >
+    60→          <h1 className="text-6xl sm:text-8xl font-black tracking-tight bg-gradient-to-r from-[#e94560] via-[#f39c12] to-[#00b894] bg-clip-text text-transparent">
+    61→            QUIZ SHOW
+    62→          </h1>
+    63→        </motion.div>
+    64→        <motion.p
+    65→          className="text-xl sm:text-2xl text-[#8892b0] max-w-md mx-auto"
+    66→          initial={{ y: 20, opacity: 0 }}
+    67→          animate={{ y: 0, opacity: 1 }}
+    68→          transition={{ delay: 0.3 }}
+    69→        >
+    70→          Real-time quiz with speed-based scoring. Scan, answer, and compete!
+    71→        </motion.p>
+    72→        <motion.div
+    73→          initial={{ y: 30, opacity: 0 }}
+    74→          animate={{ y: 0, opacity: 1 }}
+    75→          transition={{ delay: 0.5 }}
+    76→        >
+    77→          <Button
+    78→            onClick={onCreate}
+    79→            size="lg"
+    80→            className="text-xl px-12 py-7 rounded-2xl bg-[#e94560] hover:bg-[#d63851] text-white font-bold shadow-[0_0_30px_rgba(233,69,96,0.4)] hover:shadow-[0_0_50px_rgba(233,69,96,0.6)] transition-all duration-300"
+    81→          >
+    82→            Create Quiz Room
+    83→          </Button>
+    84→        </motion.div>
+    85→        <motion.div
+    86→          className="flex gap-6 justify-center text-sm text-[#8892b0]"
+    87→          initial={{ opacity: 0 }}
+    88→          animate={{ opacity: 1 }}
+    89→          transition={{ delay: 0.7 }}
+    90→        >
+    91→          <span className="flex items-center gap-2">
+    92→            <span className="w-2 h-2 rounded-full bg-[#00b894]" /> 10 Questions
+    93→          </span>
+    94→          <span className="flex items-center gap-2">
+    95→            <span className="w-2 h-2 rounded-full bg-[#f39c12]" /> 30s Timer
+    96→          </span>
+    97→          <span className="flex items-center gap-2">
+    98→            <span className="w-2 h-2 rounded-full bg-[#e94560]" /> Speed Wins
+    99→          </span>
+   100→        </motion.div>
+   101→      </div>
+   102→    </div>
+   103→  );
+   104→}
+   105→
+   106→// ── Host Lobby ──────────────────────────────────────────
+   107→
+   108→function HostLobby({
+   109→  roomId,
+   110→  roomState,
+   111→  onStart,
+   112→}: {
+   113→  roomId: string;
+   114→  roomState: RoomState;
+   115→  onStart: () => void;
+   116→}) {
+   117→  const [qrSvg, setQrSvg] = useState("");
+   118→  const joinUrl = typeof window !== "undefined" ? `${window.location.origin}/?play=${roomId}` : "";
+   119→
+   120→  useEffect(() => {
+   121→    QRCode.toString(joinUrl, {
+   122→      type: "svg",
+   123→      width: 280,
+   124→      margin: 2,
+   125→      color: { dark: "#ffffff", light: "transparent" },
+   126→      errorCorrectionLevel: "M",
+   127→    }).then(setQrSvg);
+   128→  }, [joinUrl]);
+   129→
+   130→  return (
+   131→    <div className="min-h-screen flex animate-gradient relative overflow-hidden">
+   132→      <FloatingParticles />
+   133→
+   134→      {/* Left: QR Code */}
+   135→      <div className="flex-1 flex flex-col items-center justify-center relative z-10 p-8">
+   136→        <motion.div
+   137→          className="glass rounded-3xl p-10 animate-pulse-glow"
+   138→          initial={{ scale: 0.8, opacity: 0 }}
+   139→          animate={{ scale: 1, opacity: 1 }}
+   140→          transition={{ type: "spring", stiffness: 150 }}
+   141→        >
+   142→          <div
+   143→            className="w-[280px] h-[280px] mx-auto [&_svg]:w-full [&_svg]:h-full [&_rect]:rounded-md"
+   144→            dangerouslySetInnerHTML={{ __html: qrSvg }}
+   145→          />
+   146→          <p className="text-center mt-4 text-[#8892b0] text-sm font-mono">
+   147→            Room: {roomId}
+   148→          </p>
+   149→        </motion.div>
+   150→
+   151→        <motion.div
+   152→          className="mt-8 flex flex-col items-center gap-4"
+   153→          initial={{ y: 20, opacity: 0 }}
+   154→          animate={{ y: 0, opacity: 1 }}
+   155→          transition={{ delay: 0.3 }}
+   156→        >
+   157→          <div className="flex items-center gap-3">
+   158→            <div className="w-3 h-3 rounded-full bg-[#00b894] animate-pulse" />
+   159→            <span className="text-[#8892b0] text-lg">
+   160→              {roomState.players.length} player{roomState.players.length !== 1 ? "s" : ""} joined
+   161→            </span>
+   162→          </div>
+   163→          {roomState.players.length > 0 && (
+   164→            <Button
+   165→              onClick={onStart}
+   166→              size="lg"
+   167→              className="text-xl px-12 py-7 rounded-2xl bg-[#00b894] hover:bg-[#00a381] text-white font-bold shadow-[0_0_30px_rgba(0,184,148,0.4)] hover:shadow-[0_0_50px_rgba(0,184,148,0.6)] transition-all duration-300"
+   168→            >
+   169→              Start Quiz
+   170→            </Button>
+   171→          )}
+   172→        </motion.div>
+   173→      </div>
+   174→
+   175→      {/* Right: Player Grid */}
+   176→      <div className="flex-1 flex flex-col items-center justify-center relative z-10 p-8">
+   177→        <h2 className="text-2xl font-bold mb-6 text-white/80">Players</h2>
+   178→        <div className="grid grid-cols-3 sm:grid-cols-4 gap-3 max-w-lg w-full">
+   179→          <AnimatePresence>
+   180→            {roomState.players.map((p, i) => (
+   181→              <motion.div
+   182→                key={p.id}
+   183→                initial={{ scale: 0, opacity: 0 }}
+   184→                animate={{ scale: 1, opacity: 1 }}
+   185→                exit={{ scale: 0, opacity: 0 }}
+   186→                transition={{ delay: i * 0.05, type: "spring", stiffness: 300 }}
+   187→                className="glass-light rounded-xl p-3 flex flex-col items-center gap-2"
+   188→              >
+   189→                <div
+   190→                  className="w-10 h-10 rounded-full flex items-center justify-center text-white font-bold text-lg"
+   191→                  style={{ backgroundColor: p.color }}
+   192→                >
+   193→                  {p.nickname[0].toUpperCase()}
+   194→                </div>
+   195→                <span className="text-sm font-medium text-white/90 truncate w-full text-center">
+   196→                  {p.nickname}
+   197→                </span>
+   198→              </motion.div>
+   199→            ))}
+   200→          </AnimatePresence>
+   201→        </div>
+   202→      </div>
+   203→    </div>
+   204→  );
+   205→}
+   206→
+   207→// ── Timer Ring (SVG) ────────────────────────────────────
+   208→
+   209→function TimerRing({ seconds, total = 30 }: { seconds: number; total?: number }) {
+   210→  const radius = 54;
+   211→  const circumference = 2 * Math.PI * radius;
+   212→  const progress = seconds / total;
+   213→  const offset = circumference * (1 - progress);
+   214→  const isDanger = seconds <= 10;
+   215→  const isCritical = seconds <= 5;
+   216→
+   217→  const color = isCritical
+   218→    ? "#ff4757"
+   219→    : isDanger
+   220→    ? "#f39c12"
+   221→    : "#00b894";
+   222→
+   223→  return (
+   224→    <div className={`relative ${isCritical ? "animate-timer-pulse" : ""}`}>
+   225→      <svg width="130" height="130" className="timer-ring">
+   226→        <circle
+   227→          cx="65" cy="65" r={radius}
+   228→          fill="none" stroke="rgba(255,255,255,0.08)" strokeWidth="8"
+   229→        />
+   230→        <motion.circle
+   231→          cx="65" cy="65" r={radius}
+   232→          fill="none" stroke={color} strokeWidth="8"
+   233→          strokeLinecap="round"
+   234→          strokeDasharray={circumference}
+   235→          strokeDashoffset={offset}
+   236→          style={{
+   237→            transition: "stroke-dashoffset 1s linear, stroke 0.5s ease",
+   238→            filter: isCritical ? `drop-shadow(0 0 8px ${color})` : "none",
+   239→          }}
+   240→        />
+   241→      </svg>
+   242→      <div className="absolute inset-0 flex items-center justify-center">
+   243→        <span
+   244→          className={`font-mono font-black ${isCritical ? "text-4xl" : "text-3xl"}`}
+   245→          style={{ color }}
+   246→        >
+   247→          {seconds}
+   248→        </span>
+   249→      </div>
+   250→    </div>
+   251→  );
+   252→}
+   253→
+   254→// ── Answer Colors ───────────────────────────────────────
+   255→const A_COLORS = ["#e94560", "#00b894", "#f39c12", "#9b59b6"];
+   256→const A_LABELS = ["A", "B", "C", "D"];
+   257→
+   258→// ── Host Question View ──────────────────────────────────
+   259→
+   260→function HostQuestionView({
+   261→  roomState,
+   262→  onNext,
+   263→}: {
+   264→  roomState: RoomState;
+   265→  onNext: () => void;
+   266→}) {
+   267→  const { question, timeRemaining, currentQuestion, totalQuestions, leaderboard, phase, roundStats, correctAnswer } = roomState;
+   268→
+   269→  const isReveal = phase === "REVEAL";
+   270→  const isLeaderboard = phase === "LEADERBOARD";
+   271→
+   272→  const top3 = leaderboard.slice(0, 3);
+   273→
+   274→  return (
+   275→    <div className="min-h-screen flex flex-col animate-gradient relative overflow-hidden">
+   276→      <FloatingParticles />
+   277→
+   278→      {/* Header */}
+   279→      <div className="flex items-center justify-between px-6 py-4 relative z-10">
+   280→        <div className="flex items-center gap-3">
+   281→          <Badge className="bg-[#533483] text-white border-0 text-sm px-3 py-1">
+   282→            {currentQuestion + 1} / {totalQuestions}
+   283→          </Badge>
+   284→          {question && (
+   285→            <Badge className="bg-white/10 text-white/70 border-0 text-xs">
+   286→              {question.category}
+   287→            </Badge>
+   288→          )}
+   289→        </div>
+   290→
+   291→        {/* Mini Leaderboard */}
+   292→        <div className="flex items-center gap-2">
+   293→          {top3.map((p, i) => (
+   294→            <motion.div
+   295→              key={p.id}
+   296→              className="glass-light rounded-lg px-3 py-1.5 flex items-center gap-2"
+   297→              initial={{ x: -20, opacity: 0 }}
+   298→              animate={{ x: 0, opacity: 1 }}
+   299→              transition={{ delay: i * 0.1 }}
+   300→            >
+   301→              <span
+   302→                className="text-xs font-bold"
+   303→                style={{
+   304→                  color:
+   305→                    i === 0 ? "#ffd700" : i === 1 ? "#c0c0c0" : "#cd7f32",
+   306→                }}
+   307→              >
+   308→                {i === 0 ? "1st" : i === 1 ? "2nd" : "3rd"}
+   309→              </span>
+   310→              <span className="text-white text-sm font-semibold">{p.nickname}</span>
+   311→              <span className="text-[#8892b0] text-xs">{p.score}</span>
+   312→            </motion.div>
+   313→          ))}
+   314→        </div>
+   315→
+   316→        {/* Timer */}
+   317→        {(phase === "QUESTION" || isReveal) && (
+   318→          <TimerRing seconds={timeRemaining} />
+   319→        )}
+   320→      </div>
+   321→
+   322→      {/* Main Content */}
+   323→      <div className="flex-1 flex flex-col items-center justify-center px-6 pb-8 relative z-10">
+   324→        {phase === "QUESTION" && question && (
+   325→          <motion.div
+   326→            className="w-full max-w-4xl space-y-8"
+   327→            key={`q-${currentQuestion}`}
+   328→            initial={{ opacity: 0, y: 30 }}
+   329→            animate={{ opacity: 1, y: 0 }}
+   330→            transition={{ duration: 0.4 }}
+   331→          >
+   332→            <h2 className="text-3xl sm:text-5xl font-bold text-center text-white leading-tight">
+   333→              {question.text}
+   334→            </h2>
+   335→            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 max-w-3xl mx-auto">
+   336→              {question.options.map((opt, i) => (
+   337→                <motion.div
+   338→                  key={i}
+   339→                  className="glass rounded-2xl px-6 py-5 flex items-center gap-4 cursor-default"
+   340→                  initial={{ y: 40, opacity: 0 }}
+   341→                  animate={{ y: 0, opacity: 1 }}
+   342→                  transition={{ delay: 0.1 + i * 0.08 }}
+   343→                >
+   344→                  <div
+   345→                    className="w-10 h-10 rounded-xl flex items-center justify-center text-white font-bold shrink-0"
+   346→                    style={{ backgroundColor: A_COLORS[i] }}
+   347→                  >
+   348→                    {A_LABELS[i]}
+   349→                  </div>
+   350→                  <span className="text-lg sm:text-xl font-medium text-white/90">
+   351→                    {opt}
+   352→                  </span>
+   353→                </motion.div>
+   354→              ))}
+   355→            </div>
+   356→          </motion.div>
+   357→        )}
+   358→
+   359→        {isReveal && question && roundStats && (
+   360→          <motion.div
+   361→            className="w-full max-w-4xl space-y-8"
+   362→            initial={{ opacity: 0 }}
+   363→            animate={{ opacity: 1 }}
+   364→            transition={{ duration: 0.3 }}
+   365→          >
+   366→            <h2 className="text-2xl sm:text-4xl font-bold text-center text-white">
+   367→              {question.text}
+   368→            </h2>
+   369→            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 max-w-3xl mx-auto">
+   370→              {question.options.map((opt, i) => {
+   371→                const isCorrect = i === correctAnswer;
+   372→                const pct =
+   373→                  roundStats.totalAnswered > 0
+   374→                    ? Math.round(
+   375→                        (roundStats.distribution[i] / roundStats.totalAnswered) * 100
+   376→                      )
+   377→                    : 0;
+   378→
+   379→                return (
+   380→                  <motion.div
+   381→                    key={i}
+   382→                    className={`relative rounded-2xl px-6 py-5 flex items-center gap-4 overflow-hidden ${
+   383→                      isCorrect
+   384→                        ? "bg-[#00b894]/20 border-2 border-[#00b894]"
+   385→                        : "glass opacity-60"
+   386→                    }`}
+   387→                    initial={{ scale: 0.95 }}
+   388→                    animate={{ scale: 1 }}
+   389→                    transition={{ delay: i * 0.1 }}
+   390→                  >
+   391→                    {/* Background bar */}
+   392→                    <motion.div
+   393→                      className="absolute inset-y-0 left-0 rounded-2xl"
+   394→                      style={{
+   395→                        backgroundColor: isCorrect
+   396→                          ? "rgba(0,184,148,0.15)"
+   397→                          : "rgba(255,255,255,0.05)",
+   398→                      }}
+   399→                      initial={{ width: 0 }}
+   400→                      animate={{ width: `${pct}%` }}
+   401→                      transition={{ duration: 0.8, delay: 0.3 + i * 0.1, ease: "easeOut" }}
+   402→                    />
+   403→                    <div
+   404→                      className="relative w-10 h-10 rounded-xl flex items-center justify-center text-white font-bold shrink-0"
+   405→                      style={{
+   406→                        backgroundColor: isCorrect ? "#00b894" : A_COLORS[i] + "60",
+   407→                      }}
+   408→                    >
+   409→                      {isCorrect ? "✓" : A_LABELS[i]}
+   410→                    </div>
+   411→                    <span className="relative text-lg font-medium text-white/90 flex-1">
+   412→                      {opt}
+   413→                    </span>
+   414→                    <span className="relative text-2xl font-bold text-white/70">
+   415→                      {pct}%
+   416→                    </span>
+   417→                  </motion.div>
+   418→                );
+   419→              })}
+   420→            </div>
+   421→            <motion.div
+   422→              className="text-center"
+   423→              initial={{ y: 20, opacity: 0 }}
+   424→              animate={{ y: 0, opacity: 1 }}
+   425→              transition={{ delay: 0.6 }}
+   426→            >
+   427→              <p className="text-xl text-[#8892b0]">
+   428→                <span className="text-[#00b894] font-bold">{roundStats.correctCount}</span> /{" "}
+   429→                {roundStats.totalAnswered} answered correctly
+   430→              </p>
+   431→            </motion.div>
+   432→          </motion.div>
+   433→        )}
+   434→
+   435→        {isLeaderboard && <HostLeaderboard leaderboard={leaderboard} />}
+   436→      </div>
+   437→
+   438→      {/* Controls */}
+   439→      {isReveal && (
+   440→        <motion.div
+   441→          className="fixed bottom-8 left-1/2 -translate-x-1/2 z-20"
+   442→          initial={{ y: 30, opacity: 0 }}
+   443→          animate={{ y: 0, opacity: 1 }}
+   444→          transition={{ delay: 0.5 }}
+   445→        >
+   446→          <Button
+   447→            onClick={onNext}
+   448→            size="lg"
+   449→            className="text-xl px-10 py-6 rounded-2xl bg-[#e94560] hover:bg-[#d63851] text-white font-bold shadow-[0_0_30px_rgba(233,69,96,0.4)] transition-all"
+   450→          >
+   451→            {currentQuestion + 1 >= totalQuestions
+   452→              ? "Final Results"
+   453→              : "Leaderboard"}
+   454→          </Button>
+   455→        </motion.div>
+   456→      )}
+   457→
+   458→      {isLeaderboard && (
+   459→        <motion.div
+   460→          className="fixed bottom-8 left-1/2 -translate-x-1/2 z-20"
+   461→          initial={{ y: 30, opacity: 0 }}
+   462→          animate={{ y: 0, opacity: 1 }}
+   463→          transition={{ delay: 0.3 }}
+   464→        >
+   465→          <Button
+   466→            onClick={onNext}
+   467→            size="lg"
+   468→            className="text-xl px-10 py-6 rounded-2xl bg-[#e94560] hover:bg-[#d63851] text-white font-bold shadow-[0_0_30px_rgba(233,69,96,0.4)] transition-all"
+   469→          >
+   470→            {currentQuestion + 1 >= totalQuestions
+   471→              ? "Final Results"
+   472→              : "Next Question"}
+   473→          </Button>
+   474→        </motion.div>
+   475→      )}
+   476→    </div>
+   477→  );
+   478→}
+   479→
+   480→// ── Host Leaderboard (mid-game) ─────────────────────────
+   481→
+   482→function HostLeaderboard({ leaderboard }: { leaderboard: RoomState["leaderboard"] }) {
+   483→  return (
+   484→    <motion.div
+   485→      className="w-full max-w-2xl mx-auto space-y-4"
+   486→      initial={{ opacity: 0 }}
+   487→      animate={{ opacity: 1 }}
+   488→    >
+   489→      <h2 className="text-3xl font-bold text-center text-white mb-8">Standings</h2>
+   490→      {leaderboard.map((p, i) => (
+   491→        <motion.div
+   492→          key={p.id}
+   493→          className={`glass rounded-xl px-6 py-4 flex items-center gap-4 ${
+   494→            i < 3 ? "border border-white/10" : ""
+   495→          }`}
+   496→          initial={{ x: 100, opacity: 0 }}
+   497→          animate={{ x: 0, opacity: 1 }}
+   498→          transition={{ delay: i * 0.08, type: "spring", stiffness: 200 }}
+   499→        >
+   500→          <span
+   501→            className="text-2xl font-black w-10 text-center"
+   502→            style={{
+   503→              color:
+   504→                i === 0 ? "#ffd700" : i === 1 ? "#c0c0c0" : i === 2 ? "#cd7f32" : "#8892b0",
+   505→            }}
+   506→          >
+   507→            #{i + 1}
+   508→          </span>
+   509→          <div
+   510→            className="w-10 h-10 rounded-full flex items-center justify-center text-white font-bold"
+   511→            style={{ backgroundColor: p.color }}
+   512→          >
+   513→            {p.nickname[0].toUpperCase()}
+   514→          </div>
+   515→          <span className="text-white font-semibold text-lg flex-1">{p.nickname}</span>
+   516→          <span className="text-[#8892b0] text-sm">
+   517→            {p.correctCount} correct
+   518→          </span>
+   519→          <span className="text-white font-bold text-xl">{p.score}</span>
+   520→        </motion.div>
+   521→      ))}
+   522→    </motion.div>
+   523→  );
+   524→}
+   525→
+   526→// ── Final Results with Podium ───────────────────────────
+   527→
+   528→function FinalResults({
+   529→  roomState,
+   530→  onPlayAgain,
+   531→}: {
+   532→  roomState: RoomState;
+   533→  onPlayAgain: () => void;
+   534→}) {
+   535→  const { leaderboard } = roomState;
+   536→  const sorted = [...leaderboard].sort((a, b) => b.score - a.score);
+   537→  const first = sorted[0];
+   538→  const second = sorted[1];
+   539→  const third = sorted[2];
+   540→
+   541→  return (
+   542→    <div className="min-h-screen flex flex-col items-center justify-center animate-gradient relative overflow-hidden">
+   543→      <FloatingParticles />
+   544→
+   545→      <motion.h1
+   546→        className="text-5xl sm:text-6xl font-black bg-gradient-to-r from-[#ffd700] via-[#e94560] to-[#f39c12] bg-clip-text text-transparent mb-12 relative z-10"
+   547→        initial={{ scale: 0.5, opacity: 0 }}
+   548→        animate={{ scale: 1, opacity: 1 }}
+   549→        transition={{ type: "spring", stiffness: 150 }}
+   550→      >
+   551→        Final Results
+   552→      </motion.h1>
+   553→
+   554→      {/* Podium */}
+   555→      <div className="flex items-end justify-center gap-4 mb-12 relative z-10">
+   556→        {/* 2nd Place */}
+   557→        {second && (
+   558→          <motion.div
+   559→            className="flex flex-col items-center"
+   560→            initial={{ y: 100, opacity: 0 }}
+   561→            animate={{ y: 0, opacity: 1 }}
+   562→            transition={{ delay: 0.3, type: "spring", stiffness: 120, damping: 14 }}
+   563→          >
+   564→            <div
+   565→              className="w-16 h-16 rounded-full flex items-center justify-center text-white text-2xl font-bold mb-3 shadow-lg"
+   566→              style={{ backgroundColor: second.color }}
+   567→            >
+   568→              {second.nickname[0].toUpperCase()}
+   569→            </div>
+   570→            <span className="text-white font-bold text-sm mb-2">{second.nickname}</span>
+   571→            <div
+   572→              className="w-28 rounded-t-xl flex flex-col items-center justify-end pb-4"
+   573→              style={{
+   574→                height: 140,
+   575→                background: "linear-gradient(to top, #a0a0a0, #c0c0c0)",
+   576→              }}
+   577→            >
+   578→              <span className="text-3xl font-black text-white/80">2</span>
+   579→              <span className="text-sm font-bold text-white/70">{second.score}</span>
+   580→            </div>
+   581→          </motion.div>
+   582→        )}
+   583→
+   584→        {/* 1st Place */}
+   585→        {first && (
+   586→          <motion.div
+   587→            className="flex flex-col items-center"
+   588→            initial={{ y: 150, opacity: 0 }}
+   589→            animate={{ y: 0, opacity: 1 }}
+   590→            transition={{ delay: 0.1, type: "spring", stiffness: 120, damping: 14 }}
+   591→          >
+   592→            <span className="text-4xl mb-2 animate-crown">👑</span>
+   593→            <div
+   594→              className="w-20 h-20 rounded-full flex items-center justify-center text-white text-3xl font-bold mb-3 shadow-[0_0_30px_rgba(255,215,0,0.5)]"
+   595→              style={{ backgroundColor: first.color }}
+   596→            >
+   597→              {first.nickname[0].toUpperCase()}
+   598→            </div>
+   599→            <span className="text-white font-bold text-lg mb-2">{first.nickname}</span>
+   600→            <div
+   601→              className="w-32 rounded-t-xl flex flex-col items-center justify-end pb-4"
+   602→              style={{
+   603→                height: 180,
+   604→                background: "linear-gradient(to top, #b8860b, #ffd700)",
+   605→              }}
+   606→            >
+   607→              <span className="text-4xl font-black text-white/90">1</span>
+   608→              <span className="text-lg font-bold text-white/80">{first.score}</span>
+   609→            </div>
+   610→          </motion.div>
+   611→        )}
+   612→
+   613→        {/* 3rd Place */}
+   614→        {third && (
+   615→          <motion.div
+   616→            className="flex flex-col items-center"
+   617→            initial={{ y: 100, opacity: 0 }}
+   618→            animate={{ y: 0, opacity: 1 }}
+   619→            transition={{ delay: 0.5, type: "spring", stiffness: 120, damping: 14 }}
+   620→          >
+   621→            <div
+   622→              className="w-16 h-16 rounded-full flex items-center justify-center text-white text-2xl font-bold mb-3 shadow-lg"
+   623→              style={{ backgroundColor: third.color }}
+   624→            >
+   625→              {third.nickname[0].toUpperCase()}
+   626→            </div>
+   627→            <span className="text-white font-bold text-sm mb-2">{third.nickname}</span>
+   628→            <div
+   629→              className="w-28 rounded-t-xl flex flex-col items-center justify-end pb-4"
+   630→              style={{
+   631→                height: 110,
+   632→                background: "linear-gradient(to top, #8B4513, #cd7f32)",
+   633→              }}
+   634→            >
+   635→              <span className="text-3xl font-black text-white/80">3</span>
+   636→              <span className="text-sm font-bold text-white/70">{third.score}</span>
+   637→            </div>
+   638→          </motion.div>
+   639→        )}
+   640→      </div>
+   641→
+   642→      {/* Full leaderboard */}
+   643→      <div className="w-full max-w-md mx-auto space-y-2 px-4 relative z-10 max-h-48 overflow-y-auto quiz-scrollbar">
+   644→        {sorted.slice(3).map((p, i) => (
+   645→          <motion.div
+   646→            key={p.id}
+   647→            className="glass rounded-lg px-4 py-3 flex items-center gap-3"
+   648→            initial={{ x: 50, opacity: 0 }}
+   649→            animate={{ x: 0, opacity: 1 }}
+   650→            transition={{ delay: 0.7 + i * 0.05 }}
+   651→          >
+   652→            <span className="text-[#8892b0] font-bold w-8">#{i + 4}</span>
+   653→            <div
+   654→              className="w-8 h-8 rounded-full flex items-center justify-center text-white text-sm font-bold"
+   655→              style={{ backgroundColor: p.color }}
+   656→            >
+   657→              {p.nickname[0].toUpperCase()}
+   658→            </div>
+   659→            <span className="text-white font-medium flex-1">{p.nickname}</span>
+   660→            <span className="text-[#8892b0] text-sm">{p.score}</span>
+   661→          </motion.div>
+   662→        ))}
+   663→      </div>
+   664→
+   665→      <motion.div
+   666→        className="mt-8 relative z-10"
+   667→        initial={{ y: 20, opacity: 0 }}
+   668→        animate={{ y: 0, opacity: 1 }}
+   669→        transition={{ delay: 1 }}
+   670→      >
+   671→        <Button
+   672→          onClick={onPlayAgain}
+   673→          size="lg"
+   674→          className="text-lg px-10 py-6 rounded-2xl bg-[#e94560] hover:bg-[#d63851] text-white font-bold shadow-[0_0_30px_rgba(233,69,96,0.4)] transition-all"
+   675→        >
+   676→          Play Again
+   677→        </Button>
+   678→      </motion.div>
+   679→    </div>
+   680→  );
+   681→}
+   682→
+   683→// ── Player Join Screen ──────────────────────────────────
+   684→
+   685→function PlayerJoinView({
+   686→  roomId,
+   687→  onJoin,
+   688→}: {
+   689→  roomId: string;
+   690→  onJoin: (nickname: string, color: string) => void;
+   691→}) {
+   692→  const [nickname, setNickname] = useState("");
+   693→  const [selectedColor, setSelectedColor] = useState(PLAYER_COLORS[0]);
+   694→
+   695→  const handleSubmit = (e: React.FormEvent) => {
+   696→    e.preventDefault();
+   697→    if (nickname.trim()) {
+   698→      onJoin(nickname.trim(), selectedColor);
+   699→    }
+   700→  };
+   701→
+   702→  return (
+   703→    <div className="min-h-screen flex items-center justify-center animate-gradient relative overflow-hidden px-4">
+   704→      <FloatingParticles />
+   705→      <motion.div
+   706→        className="glass rounded-3xl p-8 sm:p-10 w-full max-w-md space-y-6 relative z-10"
+   707→        initial={{ scale: 0.8, opacity: 0 }}
+   708→        animate={{ scale: 1, opacity: 1 }}
+   709→        transition={{ type: "spring", stiffness: 150 }}
+   710→      >
+   711→        <div className="text-center space-y-2">
+   712→          <h1 className="text-3xl font-black bg-gradient-to-r from-[#e94560] to-[#f39c12] bg-clip-text text-transparent">
+   713→            Join Quiz
+   714→          </h1>
+   715→          <p className="text-[#8892b0]">Room: <span className="font-mono text-white">{roomId}</span></p>
+   716→        </div>
+   717→
+   718→        <form onSubmit={handleSubmit} className="space-y-6">
+   719→          <div className="space-y-2">
+   720→            <label className="text-sm text-[#8892b0] font-medium">Your Name</label>
+   721→            <Input
+   722→              value={nickname}
+   723→              onChange={(e) => setNickname(e.target.value)}
+   724→              placeholder="Enter your nickname..."
+   725→              maxLength={20}
+   726→              className="bg-white/5 border-white/10 text-white placeholder:text-white/30 text-lg h-12 rounded-xl focus:ring-[#e94560]"
+   727→              autoFocus
+   728→            />
+   729→          </div>
+   730→
+   731→          <div className="space-y-2">
+   732→            <label className="text-sm text-[#8892b0] font-medium">Pick a Color</label>
+   733→            <div className="flex flex-wrap gap-3">
+   734→              {PLAYER_COLORS.slice(0, 8).map((c) => (
+   735→                <button
+   736→                  key={c}
+   737→                  type="button"
+   738→                  onClick={() => setSelectedColor(c)}
+   739→                  className={`w-10 h-10 rounded-full transition-all duration-200 ${
+   740→                    selectedColor === c
+   741→                      ? "ring-3 ring-white ring-offset-2 ring-offset-[#1a1a2e] scale-110"
+   742→                      : "hover:scale-110 opacity-70 hover:opacity-100"
+   743→                  }`}
+   744→                  style={{ backgroundColor: c }}
+   745→                />
+   746→              ))}
+   747→            </div>
+   748→          </div>
+   749→
+   750→          <Button
+   751→            type="submit"
+   752→            disabled={!nickname.trim()}
+   753→            className="w-full text-lg py-6 rounded-xl bg-[#e94560] hover:bg-[#d63851] text-white font-bold shadow-[0_0_20px_rgba(233,69,96,0.3)] transition-all disabled:opacity-40"
+   754→          >
+   755→            Join Game
+   756→          </Button>
+   757→        </form>
+   758→      </motion.div>
+   759→    </div>
+   760→  );
+   761→}
+   762→
+   763→// ── Player Waiting Room ─────────────────────────────────
+   764→
+   765→function PlayerWaitingRoom({ roomState }: { roomState: RoomState }) {
+   766→  return (
+   767→    <div className="min-h-screen flex flex-col items-center justify-center animate-gradient relative overflow-hidden">
+   768→      <FloatingParticles />
+   769→      <motion.div
+   770→        className="text-center space-y-4 relative z-10"
+   771→        initial={{ opacity: 0 }}
+   772→        animate={{ opacity: 1 }}
+   773→      >
+   774→        <motion.div
+   775→          className="w-20 h-20 mx-auto border-4 border-[#e94560] border-t-transparent rounded-full"
+   776→          animate={{ rotate: 360 }}
+   777→          transition={{ duration: 1, repeat: Infinity, ease: "linear" }}
+   778→        />
+   779→        <h2 className="text-2xl font-bold text-white">Get Ready!</h2>
+   780→        <p className="text-[#8892b0]">
+   781→          {roomState.players.length} player{roomState.players.length !== 1 ? "s" : ""} waiting...
+   782→        </p>
+   783→      </motion.div>
+   784→    </div>
+   785→  );
+   786→}
+   787→
+   788→// ── Player Question View ────────────────────────────────
+   789→
+   790→function PlayerQuestionView({
+   791→  roomState,
+   792→  answerFeedback,
+   793→  onAnswer,
+   794→}: {
+   795→  roomState: RoomState;
+   796→  answerFeedback: {
+   797→    correct: boolean;
+   798→    points: number;
+   799→    rank: number;
+   800→    correctAnswer: number;
+   801→  } | null;
+   802→  onAnswer: (answerIndex: number) => void;
+   803→}) {
+   804→  const { question, timeRemaining, phase, currentQuestion } = roomState;
+   805→  const [prevQuestion, setPrevQuestion] = useState(currentQuestion);
+   806→  const [selectedAnswer, setSelectedAnswer] = useState<number | null>(null);
+   807→  const hasAnswered = selectedAnswer !== null;
+   808→
+   809→  // Reset on new question (not via effect — use derived pattern)
+   810→  if (currentQuestion !== prevQuestion) {
+   811→    setPrevQuestion(currentQuestion);
+   812→    setSelectedAnswer(null);
+   813→  }
+   814→
+   815→  const handleAnswer = (idx: number) => {
+   816→    if (hasAnswered || phase !== "QUESTION") return;
+   817→    setSelectedAnswer(idx);
+   818→    onAnswer(idx);
+   819→  };
+   820→
+   821→  const isReveal = phase === "REVEAL";
+   822→  const isLeaderboard = phase === "LEADERBOARD";
+   823→  const isResults = phase === "RESULTS";
+   824→
+   825→  // Feedback screen
+   826→  if (answerFeedback && hasAnswered && !isReveal) {
+   827→    return (
+   828→      <div className="min-h-screen flex flex-col items-center justify-center animate-gradient relative overflow-hidden px-4">
+   829→        <FloatingParticles />
+   830→        <motion.div
+   831→          className="text-center space-y-6 relative z-10"
+   832→          initial={{ scale: 0.5, opacity: 0 }}
+   833→          animate={{ scale: 1, opacity: 1 }}
+   834→          transition={{ type: "spring", stiffness: 200 }}
+   835→        >
+   836→          <motion.div
+   837→            className="w-24 h-24 rounded-full flex items-center justify-center text-5xl mx-auto"
+   838→            style={{
+   839→              backgroundColor: answerFeedback.correct
+   840→                ? "rgba(0,184,148,0.2)"
+   841→                : "rgba(255,71,87,0.2)",
+   842→              border: `3px solid ${answerFeedback.correct ? "#00b894" : "#ff4757"}`,
+   843→            }}
+   844→            animate={
+   845→              answerFeedback.correct
+   846→                ? { scale: [1, 1.2, 1] }
+   847→                : { x: [0, -10, 10, -10, 10, 0] }
+   848→            }
+   849→            transition={{ duration: 0.5 }}
+   850→          >
+   851→            {answerFeedback.correct ? "✓" : "✗"}
+   852→          </motion.div>
+   853→          <h2
+   854→            className="text-3xl font-bold"
+   855→            style={{ color: answerFeedback.correct ? "#00b894" : "#ff4757" }}
+   856→          >
+   857→            {answerFeedback.correct ? "Correct!" : "Wrong!"}
+   858→          </h2>
+   859→          {answerFeedback.correct && (
+   860→            <motion.p
+   861→              className="text-2xl font-bold text-[#ffd700] animate-points-float"
+   862→              initial={{ y: 0, opacity: 1 }}
+   863→            >
+   864→              +{answerFeedback.points} pts
+   865→            </motion.p>
+   866→          )}
+   867→          {!answerFeedback.correct && question && (
+   868→            <p className="text-[#8892b0]">
+   869→              Correct: <span className="text-white font-semibold">{question.options[answerFeedback.correctAnswer]}</span>
+   870→            </p>
+   871→          )}
+   872→          <p className="text-[#8892b0] text-lg">
+   873→            Your rank: <span className="text-white font-bold">#{answerFeedback.rank}</span>
+   874→          </p>
+   875→        </motion.div>
+   876→      </div>
+   877→    );
+   878→  }
+   879→
+   880→  // Reveal waiting
+   881→  if (isReveal || isLeaderboard) {
+   882→    const myRank = roomState.leaderboard.find(
+   883→      (p) => roomState.players.find((rp) => rp.id === p.id)
+   884→    );
+   885→    return (
+   886→      <div className="min-h-screen flex flex-col items-center justify-center animate-gradient relative overflow-hidden px-4">
+   887→        <FloatingParticles />
+   888→        <motion.div
+   889→          className="text-center space-y-4 relative z-10"
+   890→          initial={{ opacity: 0 }}
+   891→          animate={{ opacity: 1 }}
+   892→        >
+   893→          {isReveal ? (
+   894→            <>
+   895→              <h2 className="text-2xl font-bold text-white">Answer Revealed!</h2>
+   896→              {question && (
+   897→                <div
+   898→                  className="glass rounded-xl px-6 py-4 inline-block"
+   899→                  style={{
+   900→                    borderColor: "#00b894",
+   901→                    borderWidth: 2,
+   902→                  }}
+   903→                >
+   904→                  <span className="text-[#00b894] font-bold text-lg">
+   905→                    {question.options[question.correctIndex]}
+   906→                  </span>
+   907→                </div>
+   908→              )}
+   909→            </>
+   910→          ) : (
+   911→            <>
+   912→              <h2 className="text-2xl font-bold text-white">Standings</h2>
+   913→              <div className="glass rounded-2xl p-6 max-w-sm mx-auto space-y-3">
+   914→                {roomState.leaderboard.slice(0, 5).map((p, i) => (
+   915→                  <div key={p.id} className="flex items-center gap-3">
+   916→                    <span
+   917→                      className="font-bold w-6"
+   918→                      style={{
+   919→                        color:
+   920→                          i === 0
+   921→                            ? "#ffd700"
+   922→                            : i === 1
+   923→                            ? "#c0c0c0"
+   924→                            : i === 2
+   925→                            ? "#cd7f32"
+   926→                            : "#8892b0",
+   927→                      }}
+   928→                    >
+   929→                      #{i + 1}
+   930→                    </span>
+   931→                    <div
+   932→                      className="w-8 h-8 rounded-full flex items-center justify-center text-white text-sm font-bold"
+   933→                      style={{ backgroundColor: p.color }}
+   934→                    >
+   935→                      {p.nickname[0].toUpperCase()}
+   936→                    </div>
+   937→                    <span className="text-white font-medium flex-1 text-left">
+   938→                      {p.nickname}
+   939→                    </span>
+   940→                    <span className="text-[#8892b0]">{p.score}</span>
+   941→                  </div>
+   942→                ))}
+   943→              </div>
+   944→            </>
+   945→          )}
+   946→        </motion.div>
+   947→      </div>
+   948→    );
+   949→  }
+   950→
+   951→  // Results
+   952→  if (isResults) {
+   953→    const myEntry = roomState.leaderboard[0]; // Leaderboard is sorted
+   954→    const rank = roomState.leaderboard.findIndex(
+   955→      (p) => roomState.players.some((rp) => rp.id === p.id)
+   956→    );
+   957→    return (
+   958→      <div className="min-h-screen flex flex-col items-center justify-center animate-gradient relative overflow-hidden px-4">
+   959→        <FloatingParticles />
+   960→        <motion.div
+   961→          className="text-center space-y-6 relative z-10"
+   962→          initial={{ scale: 0.5, opacity: 0 }}
+   963→          animate={{ scale: 1, opacity: 1 }}
+   964→          transition={{ type: "spring", stiffness: 150 }}
+   965→        >
+   966→          <h1 className="text-4xl font-black bg-gradient-to-r from-[#ffd700] to-[#e94560] bg-clip-text text-transparent">
+   967→            Quiz Complete!
+   968→          </h1>
+   969→          <div className="glass rounded-2xl p-8 space-y-4">
+   970→            <p className="text-6xl font-black text-white">#{rank + 1}</p>
+   971→            <p className="text-xl text-[#8892b0]">
+   972→              {rank === 0 ? "You won!" : rank < 3 ? "Great job!" : "Nice try!"}
+   973→            </p>
+   974→          </div>
+   975→          <div className="glass rounded-2xl p-6 max-w-sm mx-auto space-y-3">
+   976→            {roomState.leaderboard.slice(0, 5).map((p, i) => (
+   977→              <div key={p.id} className="flex items-center gap-3">
+   978→                <span
+   979→                  className="font-bold w-6"
+   980→                  style={{
+   981→                    color:
+   982→                      i === 0 ? "#ffd700" : i === 1 ? "#c0c0c0" : i === 2 ? "#cd7f32" : "#8892b0",
+   983→                  }}
+   984→                >
+   985→                  #{i + 1}
+   986→                </span>
+   987→                <div
+   988→                  className="w-8 h-8 rounded-full flex items-center justify-center text-white text-sm font-bold"
+   989→                  style={{ backgroundColor: p.color }}
+   990→                >
+   991→                  {p.nickname[0].toUpperCase()}
+   992→                </div>
+   993→                <span className="text-white font-medium flex-1 text-left">
+   994→                  {p.nickname}
+   995→                </span>
+   996→                <span className="text-[#8892b0]">{p.score}</span>
+   997→              </div>
+   998→            ))}
+   999→          </div>
+  1000→        </motion.div>
+  1001→      </div>
+  1002→    );
+  1003→  }
+  1004→
+  1005→  // Question
+  1006→  if (!question) return null;
+  1007→
+  1008→  const timerPct = (timeRemaining / 30) * 100;
+  1009→  const timerColor =
+  1010→    timeRemaining <= 5 ? "#ff4757" : timeRemaining <= 10 ? "#f39c12" : "#00b894";
+  1011→
+  1012→  return (
+  1013→    <div className="min-h-screen flex flex-col animate-gradient relative overflow-hidden">
+  1014→      <FloatingParticles />
+  1015→
+  1016→      {/* Timer bar */}
+  1017→      <div className="w-full h-2 bg-white/5 relative z-10">
+  1018→        <motion.div
+  1019→          className="h-full rounded-r-full"
+  1020→          style={{ backgroundColor: timerColor }}
+  1021→          animate={{ width: `${timerPct}%` }}
+  1022→          transition={{ duration: 0.5 }}
+  1023→        />
+  1024→      </div>
+  1025→
+  1026→      {/* Content */}
+  1027→      <div className="flex-1 flex flex-col items-center justify-center px-4 py-6 relative z-10">
+  1028→        <div className="w-full max-w-md space-y-6">
+  1029→          {/* Question number */}
+  1030→          <div className="flex items-center justify-between">
+  1031→            <span className="text-[#8892b0] text-sm font-mono">
+  1032→              Q{currentQuestion + 1}/{roomState.totalQuestions}
+  1033→            </span>
+  1034→            <span
+  1035→              className="font-mono font-bold text-lg"
+  1036→              style={{ color: timerColor }}
+  1037→            >
+  1038→              {timeRemaining}s
+  1039→            </span>
+  1040→          </div>
+  1041→
+  1042→          {/* Question text */}
+  1043→          <motion.h2
+  1044→            className="text-2xl font-bold text-white leading-snug"
+  1045→            key={`pq-${currentQuestion}`}
+  1046→            initial={{ y: 20, opacity: 0 }}
+  1047→            animate={{ y: 0, opacity: 1 }}
+  1048→          >
+  1049→            {question.text}
+  1050→          </motion.h2>
+  1051→
+  1052→          {/* Answer buttons */}
+  1053→          <div className="space-y-3">
+  1054→            {question.options.map((opt, i) => {
+  1055→              const isSelected = selectedAnswer === i;
+  1056→              const disabled = hasAnswered;
+  1057→
+  1058→              return (
+  1059→                <motion.button
+  1060→                  key={i}
+  1061→                  onClick={() => handleAnswer(i)}
+  1062→                  disabled={disabled}
+  1063→                  className={`w-full text-left px-5 py-4 rounded-xl flex items-center gap-4 transition-all duration-200 active:scale-[0.98] ${
+  1064→                    disabled
+  1065→                      ? isSelected
+  1066→                        ? "ring-2 ring-white/20 opacity-80"
+  1067→                        : "opacity-40"
+  1068→                      : "hover:scale-[1.02] active:scale-[0.98]"
+  1069→                  }`}
+  1070→                  style={{
+  1071→                    backgroundColor: isSelected
+  1072→                      ? A_COLORS[i]
+  1073→                      : "rgba(255,255,255,0.05)",
+  1074→                    color: "white",
+  1075→                    border: `1px solid ${isSelected ? A_COLORS[i] : "rgba(255,255,255,0.1)"}`,
+  1076→                  }}
+  1077→                  initial={{ y: 30, opacity: 0 }}
+  1078→                  animate={{ y: 0, opacity: 1 }}
+  1079→                  transition={{ delay: i * 0.08 }}
+  1080→                  whileTap={!disabled ? { scale: 0.97 } : {}}
+  1081→                >
+  1082→                  <div
+  1083→                    className="w-9 h-9 rounded-lg flex items-center justify-center text-white font-bold text-sm shrink-0"
+  1084→                    style={{
+  1085→                      backgroundColor: isSelected ? "rgba(255,255,255,0.25)" : A_COLORS[i],
+  1086→                    }}
+  1087→                  >
+  1088→                    {A_LABELS[i]}
+  1089→                  </div>
+  1090→                  <span className="font-medium text-base">{opt}</span>
+  1091→                </motion.button>
+  1092→              );
+  1093→            })}
+  1094→          </div>
+  1095→        </div>
+  1096→      </div>
+  1097→    </div>
+  1098→  );
+  1099→}
+  1100→
+  1101→// ── Main App ────────────────────────────────────────────
+  1102→
+  1103→export default function QuizApp() {
+  1104→  const {
+  1105→    connected,
+  1106→    roomState,
+  1107→    answerFeedback,
+  1108→    setAnswerFeedback,
+  1109→    createRoom,
+  1110→    startQuiz,
+  1111→    nextPhase,
+  1112→    endQuiz,
+  1113→    joinRoom,
+  1114→    submitAnswer,
+  1115→  } = useQuizSocket();
+  1116→
+  1117→  const [view, setView] = useState<"landing" | "host" | "player-join" | "player-game">("landing");
+  1118→  const [roomId, setRoomId] = useState("");
+  1119→
+  1120→  // Parse URL params (derived, no effect needed)
+  1121→  if (typeof window !== "undefined" && !roomId) {
+  1122→    const params = new URLSearchParams(window.location.search);
+  1123→    const playId = params.get("play");
+  1124→    if (playId) {
+  1125→      setRoomId(playId);
+  1126→      setView("player-join");
+  1127→    }
+  1128→  }
+  1129→
+  1130→  const handleCreate = async () => {
+  1131→    const id = await createRoom();
+  1132→    setRoomId(id);
+  1133→    setView("host");
+  1134→  };
+  1135→
+  1136→  const handleJoin = (nickname: string, color: string) => {
+  1137→    joinRoom(roomId, nickname, color);
+  1138→    setView("player-game");
+  1139→  };
+  1140→
+  1141→  const handlePlayAgain = () => {
+  1142→    endQuiz();
+  1143→    setView("landing");
+  1144→    setRoomId("");
+  1145→    window.history.pushState({}, "", "/");
+  1146→  };
+  1147→
+  1148→  // ── Render ────────────────────────────────────────────
+  1149→  if (view === "landing") {
+  1150→    return <LandingView onCreate={handleCreate} />;
+  1151→  }
+  1152→
+  1153→  if (view === "host") {
+  1154→    if (!roomState) {
+  1155→      return (
+  1156→        <div className="min-h-screen flex items-center justify-center animate-gradient">
+  1157→          <motion.div
+  1158→            className="w-16 h-16 border-4 border-[#e94560] border-t-transparent rounded-full"
+  1159→            animate={{ rotate: 360 }}
+  1160→            transition={{ duration: 1, repeat: Infinity, ease: "linear" }}
+  1161→          />
+  1162→        </div>
+  1163→      );
+  1164→    }
+  1165→
+  1166→    if (roomState.phase === "LOBBY") {
+  1167→      return (
+  1168→        <HostLobby
+  1169→          roomId={roomId}
+  1170→          roomState={roomState}
+  1171→          onStart={startQuiz}
+  1172→        />
+  1173→      );
+  1174→    }
+  1175→
+  1176→    if (roomState.phase === "RESULTS") {
+  1177→      return (
+  1178→        <FinalResults roomState={roomState} onPlayAgain={handlePlayAgain} />
+  1179→      );
+  1180→    }
+  1181→
+  1182→    return (
+  1183→      <HostQuestionView roomState={roomState} onNext={nextPhase} />
+  1184→    );
+  1185→  }
+  1186→
+  1187→  if (view === "player-join") {
+  1188→    return <PlayerJoinView roomId={roomId} onJoin={handleJoin} />;
+  1189→  }
+  1190→
+  1191→  // player-game
+  1192→  if (!roomState) {
+  1193→    return (
+  1194→      <div className="min-h-screen flex items-center justify-center animate-gradient">
+  1195→        <motion.div
+  1196→          className="w-16 h-16 border-4 border-[#e94560] border-t-transparent rounded-full"
+  1197→          animate={{ rotate: 360 }}
+  1198→          transition={{ duration: 1, repeat: Infinity, ease: "linear" }}
+  1199→        />
+  1200→      </div>
+  1201→    );
+  1202→  }
+  1203→
+  1204→  if (roomState.phase === "LOBBY") {
+  1205→    return <PlayerWaitingRoom roomState={roomState} />;
+  1206→  }
+  1207→
+  1208→  return (
+  1209→    <PlayerQuestionView
+  1210→      roomState={roomState}
+  1211→      answerFeedback={answerFeedback}
+  1212→      onAnswer={(answerIndex) => {
+  1213→        submitAnswer(roomState.currentQuestion, answerIndex);
+  1214→        // Clear feedback on new question
+  1215→        const handler = () => setAnswerFeedback(null);
+  1216→        // Will be cleared by state update
+  1217→      }}
+  1218→    />
+  1219→  );
+  1220→}
