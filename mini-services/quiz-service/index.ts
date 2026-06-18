@@ -29,6 +29,7 @@ interface QuizSession {
   timerInterval: ReturnType<typeof setInterval> | null;
   hostSocketId: string;
   questionStartTime: number;
+  answeredOrder: string[];
 }
 
 // ── Scoring ────────────────────────────────────────────
@@ -83,6 +84,9 @@ function getSortedLeaderboard(session: QuizSession): PlayerSummary[] {
 }
 
 function buildRoomState(session: QuizSession): RoomState {
+  const answeredOrder = session.answeredOrder || session.roundAnswers.size > 0
+    ? Array.from(session.roundAnswers.keys())
+    : [];
   const leaderboard = getSortedLeaderboard(session);
   const players = leaderboard.map((p) => ({ ...p }));
   const currentQ =
@@ -118,6 +122,7 @@ function buildRoomState(session: QuizSession): RoomState {
     roundStats,
     correctAnswer:
       session.phase === "REVEAL" && currentQ ? currentQ.correctIndex : null,
+    answeredOrder,
   };
 }
 
@@ -165,6 +170,7 @@ io.on("connection", (socket) => {
       timerInterval: null,
       hostSocketId: socket.id,
       questionStartTime: 0,
+      answeredOrder: [],
     };
     sessions.set(roomId, session);
     socket.join(roomId);
@@ -235,6 +241,7 @@ io.on("connection", (socket) => {
     session.phase = "QUESTION";
     session.timeRemaining = 30;
     session.roundAnswers.clear();
+    session.answeredOrder = [];
     session.questionStartTime = Date.now();
 
     // Timer
@@ -325,6 +332,7 @@ io.on("connection", (socket) => {
         timestamp: data.timestamp,
         answeredAt,
       });
+      session.answeredOrder.push(playerId);
 
       let points = 0;
       if (correct) {
@@ -430,6 +438,7 @@ function startNextQuestion(io: Server, session: QuizSession) {
   session.phase = "QUESTION";
   session.timeRemaining = 30;
   session.roundAnswers.clear();
+  session.answeredOrder = [];
   session.questionStartTime = Date.now();
 
   session.timerInterval = setInterval(() => {
