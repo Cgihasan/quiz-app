@@ -297,6 +297,12 @@ export async function POST(request: NextRequest) {
         player.streak = 0;
       }
       player.answers.push({ questionIndex: session.currentQuestion, answerIndex, correct, timeTaken, points });
+
+      // Optimization: If all players have answered, skip the remaining time and reveal the answer
+      if (session.roundAnswers.size >= session.players.size && session.players.size > 0) {
+        handleTimeUp(session);
+      }
+
       const lb = getLeaderboard(session);
       const rank = lb.find((p) => p.id === playerId)?.rank ?? lb.length;
       return NextResponse.json({ correct, points, rank, correctAnswer: q.correctIndex });
