@@ -30,37 +30,34 @@ export function useQuizSocket() {
     setIsHost(host);
     const view = host ? "host" : "player";
 
-    // Poll immediately
-    fetch(`/api/quiz?action=state&roomId=${roomId}&view=${view}`)
-      .then((r) => r.json())
-      .then((data) => {
+    const fetchState = async () => {
+      try {
+        const r = await fetch(`/api/quiz?action=state&roomId=${roomId}&view=${view}`);
+        const data = await r.json();
         if (data.state) {
-          setRoomState(data.state);
+          setRoomState((prev) => {
+            // Optimization: Only update state if it actually changed to prevent unnecessary re-renders.
+            // Since data.state is a fresh object from fetch, we use stringify for a simple deep comparison.
+            if (prev && JSON.stringify(prev) === JSON.stringify(data.state)) {
+              return prev;
+            }
+            return data.state;
+          });
+
           // Clear answer feedback when question changes
           if (data.state.currentQuestion !== prevQuestionRef.current) {
             prevQuestionRef.current = data.state.currentQuestion;
             setAnswerFeedback(null);
           }
         }
-      })
-      .catch(() => {});
+      } catch (error) {
+        // Silent error for polling
+      }
+    };
 
-    // Then every 400ms
-    pollRef.current = setInterval(() => {
-      fetch(`/api/quiz?action=state&roomId=${roomId}&view=${view}`)
-        .then((r) => r.json())
-        .then((data) => {
-          if (data.state) {
-            setRoomState(data.state);
-            // Clear answer feedback when question changes
-            if (data.state.currentQuestion !== prevQuestionRef.current) {
-              prevQuestionRef.current = data.state.currentQuestion;
-              setAnswerFeedback(null);
-            }
-          }
-        })
-        .catch(() => {});
-    }, 400);
+    // Poll immediately then every 400ms
+    fetchState();
+    pollRef.current = setInterval(fetchState, 400);
   }, [stopPolling]);
 
   // Cleanup on unmount

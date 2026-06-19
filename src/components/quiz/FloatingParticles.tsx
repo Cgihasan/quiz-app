@@ -1,9 +1,9 @@
 "use client";
 
-import { useMemo } from "react";
+import { useMemo, memo } from "react";
 import { PLAYER_COLORS } from "@/lib/quiz/types";
 
-export function FloatingParticles() {
+export const FloatingParticles = memo(function FloatingParticles() {
   const particles = useMemo(
     () =>
       Array.from({ length: 20 }, (_, i) => ({
@@ -35,4 +35,4 @@ export function FloatingParticles() {
       ))}
     </div>
   );
-}
+});
