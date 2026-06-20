@@ -1,71 +1,60 @@
 "use client";
 
-import { useState, useCallback, useRef, useEffect } from "react";
+import { useState, useCallback, useRef, useEffect, useMemo } from "react";
+import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import type { RoomState, PlayerSummary, Phase } from "@/lib/quiz/types";
 
 export function useQuizSocket() {
-  const [roomState, setRoomState] = useState<RoomState | null>(null);
+  const [roomId, setRoomId] = useState("");
+  const [isHost, setIsHost] = useState(false);
+  const [internalPlayerId, setInternalPlayerId] = useState("");
   const [answerFeedback, setAnswerFeedback] = useState<{
     correct: boolean;
     points: number;
     rank: number;
     correctAnswer: number;
   } | null>(null);
-  const [playerId, setPlayerId] = useState("");
-  const [isHost, setIsHost] = useState(false);
-  const pollRef = useRef<ReturnType<typeof setInterval> | null>(null);
-  const roomIdRef = useRef("");
-  const prevQuestionRef = useRef(-1);
 
-  const stopPolling = useCallback(() => {
-    if (pollRef.current) {
-      clearInterval(pollRef.current);
-      pollRef.current = null;
+  const queryClient = useQueryClient();
+  const [lastFeedbackQuestion, setLastFeedbackQuestion] = useState(-1);
+
+  // Use a derived playerId to avoid setState in effect for initialization
+  const playerId = useMemo(() => {
+    if (internalPlayerId) return internalPlayerId;
+    if (typeof window !== "undefined" && roomId && !isHost) {
+      return localStorage.getItem(`quiz_player_${roomId}`) || "";
     }
-  }, []);
+    return "";
+  }, [internalPlayerId, roomId, isHost]);
 
-  const startPolling = useCallback((roomId: string, host: boolean) => {
-    stopPolling();
-    roomIdRef.current = roomId;
-    setIsHost(host);
-    const view = host ? "host" : "player";
+  const { data: roomStateData } = useQuery({
+    queryKey: ["quiz-state", roomId, isHost ? "host" : "player"],
+    queryFn: async () => {
+      const view = isHost ? "host" : "player";
+      const r = await fetch(`/api/quiz?action=state&roomId=${roomId}&view=${view}`);
+      if (!r.ok) throw new Error("Failed to fetch state");
+      const data = await r.json();
+      return data.state as RoomState;
+    },
+    enabled: !!roomId,
+    refetchInterval: (query) => {
+      const state = query.state.data as RoomState;
+      if (!state) return 1000;
+      if (state.phase === "QUESTION") return 400; // High frequency during questions
+      if (state.phase === "LOBBY") return 1000; // Normal during lobby
+      if (state.phase === "RESULTS") return 5000; // Low frequency after game ends
+      return 1000;
+    },
+    refetchOnWindowFocus: true,
+  });
 
-    const fetchState = async () => {
-      try {
-        const r = await fetch(`/api/quiz?action=state&roomId=${roomId}&view=${view}`);
-        const data = await r.json();
-        if (data.state) {
-          setRoomState((prev) => {
-            // Optimization: Only update state if it actually changed to prevent unnecessary re-renders.
-            // Since data.state is a fresh object from fetch, we use stringify for a simple deep comparison.
-            if (prev && JSON.stringify(prev) === JSON.stringify(data.state)) {
-              return prev;
-            }
-            return data.state;
-          });
+  const filteredFeedback = useMemo(() => {
+    if (roomStateData && roomStateData.currentQuestion !== lastFeedbackQuestion) {
+        return null;
+    }
+    return answerFeedback;
+  }, [answerFeedback, roomStateData, lastFeedbackQuestion]);
 
-          // Clear answer feedback when question changes
-          if (data.state.currentQuestion !== prevQuestionRef.current) {
-            prevQuestionRef.current = data.state.currentQuestion;
-            setAnswerFeedback(null);
-          }
-        }
-      } catch (error) {
-        // Silent error for polling
-      }
-    };
-
-    // Poll immediately then every 400ms
-    fetchState();
-    pollRef.current = setInterval(fetchState, 400);
-  }, [stopPolling]);
-
-  // Cleanup on unmount
-  useEffect(() => {
-    return () => stopPolling();
-  }, [stopPolling]);
-
-  // Host actions
   const createRoom = useCallback(async () => {
     const res = await fetch("/api/quiz?action=create", {
       method: "POST",
@@ -73,45 +62,41 @@ export function useQuizSocket() {
       body: JSON.stringify({}),
     });
     const data = await res.json();
-    if (data.state) {
-      setRoomState(data.state);
-      prevQuestionRef.current = data.state.currentQuestion;
+    if (data.roomId) {
+      setRoomId(data.roomId);
+      setIsHost(true);
+      queryClient.setQueryData(["quiz-state", data.roomId, "host"], data.state);
     }
-    startPolling(data.roomId, true);
     return data.roomId;
-  }, [startPolling]);
+  }, [queryClient]);
 
   const startQuiz = useCallback(async () => {
+    if (!roomId) return;
     const res = await fetch("/api/quiz?action=start", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ roomId: roomIdRef.current }),
+      body: JSON.stringify({ roomId }),
     });
     const data = await res.json();
     if (data.state) {
-      setRoomState(data.state);
-      prevQuestionRef.current = data.state.currentQuestion;
+      queryClient.setQueryData(["quiz-state", roomId, "host"], data.state);
     }
-  }, []);
+  }, [roomId, queryClient]);
 
   const nextPhase = useCallback(async () => {
+    if (!roomId) return;
     const res = await fetch("/api/quiz?action=next", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ roomId: roomIdRef.current }),
+      body: JSON.stringify({ roomId }),
     });
     const data = await res.json();
     if (data.state) {
-      setRoomState(data.state);
-      if (data.state.currentQuestion !== prevQuestionRef.current) {
-        prevQuestionRef.current = data.state.currentQuestion;
-        setAnswerFeedback(null);
-      }
+      queryClient.setQueryData(["quiz-state", roomId, "host"], data.state);
     }
-  }, []);
+  }, [roomId, queryClient]);
 
   const endQuiz = useCallback(async () => {
-    const roomId = roomIdRef.current;
     if (!roomId) return;
     const res = await fetch("/api/quiz?action=end", {
       method: "POST",
@@ -120,63 +105,62 @@ export function useQuizSocket() {
     });
     const data = await res.json();
     if (data.state) {
-      setRoomState(data.state);
-      prevQuestionRef.current = data.state.currentQuestion;
+      queryClient.setQueryData(["quiz-state", roomId, "host"], data.state);
     }
-  }, []);
+  }, [roomId, queryClient]);
 
-  // Player actions
-  const joinRoom = useCallback(async (roomId: string, nickname: string, color: string) => {
-    // Try to restore player ID from localStorage
+  const joinRoom = useCallback(async (rId: string, nickname: string, color: string) => {
     const savedId = typeof window !== "undefined"
-      ? localStorage.getItem(`quiz_player_${roomId}`)
+      ? localStorage.getItem(`quiz_player_${rId}`)
       : null;
 
     const res = await fetch("/api/quiz?action=join", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ roomId, nickname, color, playerId: savedId || undefined }),
+      body: JSON.stringify({ roomId: rId, nickname, color, playerId: savedId || undefined }),
     });
     const data = await res.json();
     if (data.error) {
       return { error: data.error };
     }
     const pid = data.playerId;
-    setPlayerId(pid);
+    setInternalPlayerId(pid);
+    setRoomId(rId);
+    setIsHost(false);
     if (typeof window !== "undefined") {
-      localStorage.setItem(`quiz_player_${roomId}`, pid);
+      localStorage.setItem(`quiz_player_${rId}`, pid);
     }
     if (data.state) {
-      setRoomState(data.state);
-      prevQuestionRef.current = data.state.currentQuestion;
+      queryClient.setQueryData(["quiz-state", rId, "player"], data.state);
     }
-    startPolling(roomId, false);
     return { error: null };
-  }, [startPolling]);
+  }, [queryClient]);
 
   const submitAnswer = useCallback(async (questionIndex: number, answerIndex: number) => {
-    if (!playerId) return;
+    if (!playerId || !roomId) return;
     const res = await fetch("/api/quiz?action=answer", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
-        roomId: roomIdRef.current,
+        roomId,
         playerId,
         questionIndex,
         answerIndex,
-        timestamp: Date.now(),
       }),
     });
     const data = await res.json();
     if (data.correct !== undefined) {
+      setLastFeedbackQuestion(questionIndex);
       setAnswerFeedback(data);
+      // Invalidate query to reflect "answered" status on host/player views immediately
+      queryClient.invalidateQueries({ queryKey: ["quiz-state", roomId] });
     }
-  }, [playerId]);
+  }, [playerId, roomId, queryClient]);
 
   return {
     connected: true,
-    roomState,
-    answerFeedback,
+    roomState: roomStateData || null,
+    answerFeedback: filteredFeedback,
     setAnswerFeedback,
     playerId,
     isHost,

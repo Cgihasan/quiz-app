@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useCallback } from "react";
+import { useState, useCallback, useEffect } from "react";
 import { useQuizSocket } from "@/hooks/useQuizSocket";
 import { LandingView } from "./LandingView";
 import { HostLobby } from "./HostLobby";
@@ -42,6 +42,21 @@ export default function QuizApp() {
   >(initialPlayId ? "player-join" : "landing");
   const [roomId, setRoomId] = useState(initialPlayId || "");
   const [joinError, setJoinError] = useState<string | null>(null);
+  const [sessionEnded, setSessionEnded] = useState(false);
+
+  useEffect(() => {
+    if (view === "host" && roomState?.createdAt && roomState.phase === "LOBBY") {
+      const start = new Date(roomState.createdAt).getTime();
+      const interval = setInterval(() => {
+        const diff = Math.floor((Date.now() - start) / 1000);
+        if (diff > 35 && roomState.players.length === 0) {
+          setSessionEnded(true);
+          clearInterval(interval);
+        }
+      }, 5000);
+      return () => clearInterval(interval);
+    }
+  }, [view, roomState]);
 
   const handleCreate = useCallback(async () => {
     const id = await createRoom();
@@ -80,6 +95,20 @@ export default function QuizApp() {
   }
 
   if (view === "host") {
+    if (sessionEnded) {
+      return (
+        <div className="min-h-screen flex items-center justify-center animate-gradient flex-col gap-6 text-center px-4">
+          <h2 className="text-4xl font-bold text-white">Session Timed Out</h2>
+          <p className="text-[#8892b0] max-w-md">No players joined within the joining window. This session has been closed.</p>
+          <button
+            onClick={() => { setView("landing"); setSessionEnded(false); setRoomId(""); }}
+            className="px-8 py-4 bg-[#e94560] text-white rounded-xl font-bold"
+          >
+            Go Back
+          </button>
+        </div>
+      );
+    }
     if (!roomState) return <LoadingSpinner />;
     if (roomState.phase === "LOBBY") {
       return <HostLobby roomId={roomId} roomState={roomState} onStart={startQuiz} />;

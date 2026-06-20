@@ -17,6 +17,19 @@ export function HostLobby({
   onStart: () => void;
 }) {
   const [qrDataUrl, setQrDataUrl] = useState("");
+  const [timeLeft, setTimeLeft] = useState(30);
+
+  useEffect(() => {
+    if (!roomState.createdAt) return;
+    const interval = setInterval(() => {
+      const start = new Date(roomState.createdAt!).getTime();
+      const now = Date.now();
+      const diff = Math.max(0, 30 - Math.floor((now - start) / 1000));
+      setTimeLeft(diff);
+      if (diff === 0) clearInterval(interval);
+    }, 1000);
+    return () => clearInterval(interval);
+  }, [roomState.createdAt]);
   const joinUrl =
     typeof window !== "undefined"
       ? `${window.location.origin}/?play=${roomId}`
@@ -65,6 +78,13 @@ export function HostLobby({
           animate={{ y: 0, opacity: 1 }}
           transition={{ delay: 0.3 }}
         >
+          <div className="flex flex-col items-center gap-2 mb-4">
+            <div className="text-[#8892b0] text-sm uppercase tracking-widest font-bold">Joining Window</div>
+            <div className={`text-4xl font-mono font-bold ${timeLeft > 10 ? "text-[#00b894]" : "text-red-500 animate-pulse"}`}>
+              00:{timeLeft.toString().padStart(2, "0")}
+            </div>
+          </div>
+
           <div className="flex items-center gap-3">
             <div className="w-3 h-3 rounded-full bg-[#00b894] animate-pulse" />
             <span className="text-[#8892b0] text-lg">
