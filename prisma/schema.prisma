@@ -1,9 +1,6 @@
 // This is your Prisma schema file,
 // learn more about it in the docs: https://pris.ly/d/prisma-schema
 
-// Looking for ways to speed up your queries, or scale easily with your serverless or edge functions?
-// Try Prisma Accelerate: https://pris.ly/cli/accelerate-init
-
 generator client {
   provider = "prisma-client-js"
 }
@@ -29,4 +26,33 @@ model Post {
   authorId  String
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
+}
+
+model QuizSession {
+  id                String   @id
+  phase             String   @default("LOBBY")
+  questions         String   // JSON string of Question[]
+  currentQuestion   Int      @default(-1)
+  timeRemaining     Int      @default(30)
+  hostId            String
+  questionStartTime Float    @default(0)
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+  players           Player[]
+}
+
+model Player {
+  id           String      @id
+  sessionId    String
+  nickname     String
+  color        String
+  score        Int         @default(0)
+  streak       Int         @default(0)
+  correctCount Int         @default(0)
+  answers      String      @default("[]") // JSON string of PlayerAnswer[]
+  answeredAt   Float?      // To track if they answered in current round
+  lastAnswer   Int?        // To store the last answer index
+  session      QuizSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+
+  @@index([sessionId])
 }
