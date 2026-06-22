@@ -174,18 +174,23 @@ export async function POST(request: NextRequest) {
 
     if (action === "create") {
       const roomId = nanoid(8);
-      const session = await prisma.quizSession.create({
-        data: {
-          id: roomId,
-          phase: "LOBBY",
-          questions: JSON.stringify(shuffle(QUESTIONS).slice(0, 10)),
-          currentQuestion: -1,
-          timeRemaining: 30,
-          hostId: body.hostId || nanoid(8),
-        },
-        include: { players: true }
-      });
-      return NextResponse.json({ roomId, state: buildHostState(session) });
+      try {
+        const session = await prisma.quizSession.create({
+          data: {
+            id: roomId,
+            phase: "LOBBY",
+            questions: JSON.stringify(shuffle(QUESTIONS).slice(0, 10)),
+            currentQuestion: -1,
+            timeRemaining: 30,
+            hostId: body.hostId || nanoid(8),
+          },
+          include: { players: true }
+        });
+        return NextResponse.json({ roomId, state: buildHostState(session) });
+      } catch (dbError) {
+        console.error("Database error creating session:", dbError);
+        return NextResponse.json({ error: "Failed to create quiz session in database" }, { status: 500 });
+      }
     }
 
     if (action === "join") {
