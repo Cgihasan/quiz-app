@@ -159,7 +159,18 @@ export async function POST(request: NextRequest) {
   const { searchParams } = new URL(request.url);
   const action = searchParams.get("action") || "";
   try {
-    const body = await request.json();
+    let body: any = {};
+    const contentType = request.headers.get("content-type") || "";
+    if (contentType.includes("application/json")) {
+      try {
+        const text = await request.text();
+        if (text) {
+          body = JSON.parse(text);
+        }
+      } catch (e) {
+        console.error("Failed to parse JSON body:", e);
+      }
+    }
 
     if (action === "create") {
       const roomId = nanoid(8);
