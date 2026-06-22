@@ -56,18 +56,27 @@ export function useQuizSocket() {
   }, [answerFeedback, roomStateData, lastFeedbackQuestion]);
 
   const createRoom = useCallback(async () => {
-    const res = await fetch("/api/quiz?action=create", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({}),
-    });
-    const data = await res.json();
-    if (data.roomId) {
-      setRoomId(data.roomId);
-      setIsHost(true);
-      queryClient.setQueryData(["quiz-state", data.roomId, "host"], data.state);
+    try {
+      const res = await fetch("/api/quiz?action=create", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({}),
+      });
+      const data = await res.json();
+      if (data.error) {
+        return { error: data.error };
+      }
+      if (data.roomId) {
+        setRoomId(data.roomId);
+        setIsHost(true);
+        queryClient.setQueryData(["quiz-state", data.roomId, "host"], data.state);
+        return { roomId: data.roomId, error: null };
+      }
+      return { error: "Failed to create room" };
+    } catch (e) {
+      console.error("Error creating room:", e);
+      return { error: "Network error creating room" };
     }
-    return data.roomId;
   }, [queryClient]);
 
   const startQuiz = useCallback(async () => {

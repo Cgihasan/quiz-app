@@ -159,22 +159,38 @@ export async function POST(request: NextRequest) {
   const { searchParams } = new URL(request.url);
   const action = searchParams.get("action") || "";
   try {
-    const body = await request.json();
+    let body: any = {};
+    const contentType = request.headers.get("content-type") || "";
+    if (contentType.includes("application/json")) {
+      try {
+        const text = await request.text();
+        if (text) {
+          body = JSON.parse(text);
+        }
+      } catch (e) {
+        console.error("Failed to parse JSON body:", e);
+      }
+    }
 
     if (action === "create") {
       const roomId = nanoid(8);
-      const session = await prisma.quizSession.create({
-        data: {
-          id: roomId,
-          phase: "LOBBY",
-          questions: JSON.stringify(shuffle(QUESTIONS).slice(0, 10)),
-          currentQuestion: -1,
-          timeRemaining: 30,
-          hostId: body.hostId || nanoid(8),
-        },
-        include: { players: true }
-      });
-      return NextResponse.json({ roomId, state: buildHostState(session) });
+      try {
+        const session = await prisma.quizSession.create({
+          data: {
+            id: roomId,
+            phase: "LOBBY",
+            questions: JSON.stringify(shuffle(QUESTIONS).slice(0, 10)),
+            currentQuestion: -1,
+            timeRemaining: 30,
+            hostId: body.hostId || nanoid(8),
+          },
+          include: { players: true }
+        });
+        return NextResponse.json({ roomId, state: buildHostState(session) });
+      } catch (dbError) {
+        console.error("Database error creating session:", dbError);
+        return NextResponse.json({ error: "Failed to create quiz session in database" }, { status: 500 });
+      }
     }
 
     if (action === "join") {

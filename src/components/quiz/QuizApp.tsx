@@ -41,7 +41,7 @@ export default function QuizApp() {
     "landing" | "host" | "player-join" | "player-game"
   >(initialPlayId ? "player-join" : "landing");
   const [roomId, setRoomId] = useState(initialPlayId || "");
-  const [joinError, setJoinError] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
   const [sessionEnded, setSessionEnded] = useState(false);
 
   useEffect(() => {
@@ -59,8 +59,13 @@ export default function QuizApp() {
   }, [view, roomState]);
 
   const handleCreate = useCallback(async () => {
-    const id = await createRoom();
-    setRoomId(id);
+    const result = await createRoom();
+    if (result.error) {
+      setError(result.error);
+      return;
+    }
+    setError(null);
+    setRoomId(result.roomId);
     setView("host");
     window.history.pushState({}, "", "/");
   }, [createRoom]);
@@ -69,10 +74,10 @@ export default function QuizApp() {
     async (nickname: string, color: string) => {
       const result = await joinRoom(roomId, nickname, color);
       if (result.error) {
-        setJoinError(result.error);
+        setError(result.error);
         return;
       }
-      setJoinError(null);
+      setError(null);
       setView("player-game");
     },
     [roomId, joinRoom]
@@ -85,13 +90,22 @@ export default function QuizApp() {
     endQuiz();
     setView("landing");
     setRoomId("");
-    setJoinError(null);
+    setError(null);
     window.history.pushState({}, "", "/");
   }, [endQuiz, roomId]);
 
   // ── Render ────────────────────────────────────────────
   if (view === "landing") {
-    return <LandingView onCreate={handleCreate} />;
+    return (
+      <>
+        <LandingView onCreate={handleCreate} />
+        {error && (
+          <div className="fixed bottom-4 left-1/2 -translate-x-1/2 bg-red-500/90 text-white px-6 py-3 rounded-xl font-bold shadow-lg animate-in fade-in slide-in-from-bottom-4 duration-300 z-50">
+            {error}
+          </div>
+        )}
+      </>
+    );
   }
 
   if (view === "host") {
@@ -120,7 +134,7 @@ export default function QuizApp() {
   }
 
   if (view === "player-join") {
-    return <PlayerJoinView roomId={roomId} onJoin={handleJoin} error={joinError} />;
+    return <PlayerJoinView roomId={roomId} onJoin={handleJoin} error={error} />;
   }
 
   // player-game
